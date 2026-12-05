@@ -2192,13 +2192,18 @@ foreach ($serverJobs as $sj) {
         };
     }
 
+    // sudo gets a minimal environment, never an empty one: Debian's
+    // sudo 1.9.16p2-3+deb13u5 segfaults when started with no variables
+    // at all (#584). sudo resets the environment for the helper anyway.
+    $sudoEnv = ['PATH' => '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'];
+
     // Drain stdout and stderr concurrently via stream_select. Reading them
     // serially (stdout to EOF, then stderr) deadlocks when borg fills the
     // 64 KB stderr pipe buffer before finishing — e.g. `prune --list
     // --log-json` emits one ~290-byte "Keeping archive" line per kept
     // archive on stderr, so rules keeping ~225+ archives stalled
     // indefinitely (#384). Chunks are handed to $consumer as they arrive.
-    // Returns [exit code, stdout, stderr].
+    // Returns [exit code, stdout, stderr, exit text for the error log].
     $drainBorgProcess = function ($proc, array $pipes, $consumer = null): array {
         $stdout = '';
         $stderr = '';
@@ -2235,11 +2240,25 @@ foreach ($serverJobs as $sj) {
         foreach ($open as $pipe) {
             fclose($pipe);
         }
-        $exitCode = proc_close($proc);
+        // Read the status before proc_close: proc_close returns a signal
+        // death as the bare signal number, so a crash read as "Exit code 11".
+        $status = proc_get_status($proc);
+        while ($status['running']) {
+            usleep(50000);
+            $status = proc_get_status($proc);
+        }
+        proc_close($proc);
+        if ($status['signaled']) {
+            $exitCode = 128 + $status['termsig'];
+            $exitText = "Killed by signal {$status['termsig']}";
+        } else {
+            $exitCode = $status['exitcode'];
+            $exitText = "Exit code $exitCode";
+        }
         if ($consumer) {
             $consumer->finish();
         }
-        return [$exitCode, $stdout, $stderr];
+        return [$exitCode, $stdout, $stderr, $exitText];
     };
 
     // Remote SSH repos: execute via RemoteSshService
@@ -2277,14 +2296,14 @@ foreach ($serverJobs as $sj) {
                 $stdout = '';
                 $errorOutput = $handle['error'];
             } else {
-                [$exitCode, $stdout, $stderr] = $drainBorgProcess($handle['proc'], $handle['pipes'], $checkProgress);
+                [$exitCode, $stdout, $stderr, $exitText] = $drainBorgProcess($handle['proc'], $handle['pipes'], $checkProgress);
                 $remoteSshService->cleanupStreamingProcess($handle);
                 $result = $exitCode <= 1 ? 'completed' : 'failed';
                 $stdout = $checkProgress->plainOutput;
                 $errorOutput = '';
                 if ($result === 'failed') {
                     $errorOutput = trim(implode('; ', array_slice($checkProgress->problems, 0, 5)))
-                        ?: trim($stdout) ?: "Exit code {$exitCode}";
+                        ?: trim($stdout) ?: $exitText;
                 }
             }
         } else {
@@ -2303,7 +2322,7 @@ foreach ($serverJobs as $sj) {
                 ['sudo', '/usr/local/bin/bbs-ssh-helper', 'borg-cmd', $runAsUser, '-'],
                 $borgArgs
             );
-            $envStrings = [];
+            $envStrings = $sudoEnv;
         } else {
             // No unix user — run directly as www-data (legacy mode)
             $cmd = array_merge(['borg'], $borgArgs);
@@ -2340,7 +2359,7 @@ foreach ($serverJobs as $sj) {
                 fwrite($pipes[0], $passphrase . "\n");
             }
             fclose($pipes[0]);
-            [$exitCode, $stdout, $stderr] = $drainBorgProcess($proc, $pipes, $checkProgress);
+            [$exitCode, $stdout, $stderr, $exitText] = $drainBorgProcess($proc, $pipes, $checkProgress);
             if ($isStreamingJob) {
                 // Swap borg's JSON for the readable log the consumer built.
                 $stdout = $checkProgress->plainOutput;
@@ -2351,10 +2370,10 @@ foreach ($serverJobs as $sj) {
                 $result = 'completed';
             } elseif ($isStreamingJob) {
                 $errorOutput = trim(implode('; ', array_slice($checkProgress->problems, 0, 5)))
-                    ?: trim($stdout) ?: "Exit code $exitCode";
+                    ?: trim($stdout) ?: $exitText;
             } else {
                 // Error may be in $stdout (due to 2>&1 in helper) or $stderr
-                $errorOutput = trim($stderr ?: $stdout) ?: "Exit code $exitCode";
+                $errorOutput = trim($stderr ?: $stdout) ?: $exitText;
             }
         } else {
             $errorOutput = 'Failed to execute borg command';
@@ -2459,7 +2478,7 @@ foreach ($serverJobs as $sj) {
                     'sudo', '/usr/local/bin/bbs-ssh-helper', 'borg-list',
                     $runAsUser, $passphrase, $localPath
                 ];
-                $listEnv = [];
+                $listEnv = $sudoEnv;
             } else {
                 $listCmd = \BBS\Services\BorgCommandBuilder::buildListCommand($localRepo);
                 $listEnv = $envStrings ?? [];
