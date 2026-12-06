@@ -704,6 +704,24 @@ class S3SyncService
     }
 
     /**
+     * What a failed rclone run said, for the job's error. With -v rclone
+     * logs every file it copies and a stats line every 5 seconds; a run that
+     * failed partway through a large repository kept all of it, the error
+     * outgrew its column and the worker died before recording the failure.
+     * Only the lines above INFO are kept, or the last few lines when there
+     * are none.
+     */
+    private function failureText(string $output, int $exitCode): string
+    {
+        $lines = array_values(array_filter(array_map('rtrim', explode("\n", $output)), 'strlen'));
+        if (!$lines) {
+            return "rclone exited with code {$exitCode}";
+        }
+        $errors = array_values(array_filter($lines, fn($l) => !preg_match('/\s(INFO|DEBUG)\s*:/', $l)));
+        return \BBS\Core\LogText::fit(implode("\n", $errors ?: array_slice($lines, -20)));
+    }
+
+    /**
      * Copy a repository to its destination.
      * Returns ['success' => bool, 'output' => string].
      */
@@ -745,7 +763,7 @@ class S3SyncService
         $ok = $r['exitCode'] === 0;
         return [
             'success' => $ok,
-            'output' => $ok ? ($this->summaryLine($fullOutput) ?: 'Sync completed') : ($fullOutput ?: "rclone exited with code {$r['exitCode']}"),
+            'output' => $ok ? ($this->summaryLine($fullOutput) ?: 'Sync completed') : $this->failureText($fullOutput, $r['exitCode']),
         ];
     }
 
@@ -794,7 +812,7 @@ class S3SyncService
         $ok = $r['exitCode'] === 0;
         return [
             'success' => $ok,
-            'output' => $ok ? ($this->summaryLine($fullOutput) ?: 'Restore completed') : ($fullOutput ?: "rclone exited with code {$r['exitCode']}"),
+            'output' => $ok ? ($this->summaryLine($fullOutput) ?: 'Restore completed') : $this->failureText($fullOutput, $r['exitCode']),
         ];
     }
 
@@ -968,7 +986,7 @@ class S3SyncService
         $fullOutput = trim($r['stdout'] . "\n" . $r['stderr']);
         return [
             'success' => $r['exitCode'] === 0,
-            'output' => $r['exitCode'] === 0 ? 'Offsite copy deleted' : ($fullOutput ?: "rclone exited with code {$r['exitCode']}"),
+            'output' => $r['exitCode'] === 0 ? 'Offsite copy deleted' : $this->failureText($fullOutput, $r['exitCode']),
         ];
     }
 

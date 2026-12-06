@@ -361,10 +361,15 @@ class AgentApiController extends Controller
         // browser's JSON tree, not text: cutting it breaks the JSON, so it
         // gets a limit that fits its bounded size (up to 20000 entries)
         // and the MEDIUMTEXT column (#536).
-        foreach (['error_log', 'output_log'] as $k) {
-            $limit = ($k === 'output_log' && $job['task_type'] === 'list_dir') ? 8388608 : 65536;
-            if (isset($input[$k]) && is_string($input[$k]) && strlen($input[$k]) > $limit) {
-                $input[$k] = substr($input[$k], 0, $limit) . "\n[truncated]";
+        // error_log lands in a TEXT column, and the old cut plus its marker
+        // came out a few bytes over it.
+        if (isset($input['error_log']) && is_string($input['error_log'])) {
+            $input['error_log'] = \BBS\Core\LogText::fit($input['error_log']);
+        }
+        if (isset($input['output_log']) && is_string($input['output_log'])) {
+            $limit = $job['task_type'] === 'list_dir' ? 8388608 : 65536;
+            if (strlen($input['output_log']) > $limit) {
+                $input['output_log'] = mb_strcut($input['output_log'], 0, $limit, 'UTF-8') . "\n[truncated]";
             }
         }
 

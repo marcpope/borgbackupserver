@@ -729,12 +729,12 @@ foreach ($serverJobs as $sj) {
             'status' => $s3Result,
             'completed_at' => $now,
             'duration_seconds' => max(0, strtotime($now) - strtotime($startedAt)),
-            'error_log' => $s3Error,
+            'error_log' => \BBS\Core\LogText::fit($s3Error),
         ], 'id = ?', [$sj['id']]);
 
         $logMessage = $s3Result === 'completed'
             ? "Offsite sync to \"{$destName}\" completed" . (!empty($s3Output) ? ": {$s3Output}" : '')
-            : "Offsite sync to \"{$destName}\" failed: " . $s3Error;
+            : "Offsite sync to \"{$destName}\" failed: " . \BBS\Core\LogText::fit($s3Error);
         $db->insert('server_log', [
             'agent_id' => $sj['agent_id'],
             'backup_job_id' => $sj['id'],
@@ -892,7 +892,7 @@ foreach ($serverJobs as $sj) {
             'status' => $s3Result,
             'completed_at' => $now,
             'duration_seconds' => max(0, strtotime($now) - strtotime($startedAt)),
-            'error_log' => $s3Error,
+            'error_log' => \BBS\Core\LogText::fit($s3Error),
         ], 'id = ?', [$sj['id']]);
 
         $logMessage = $s3Result === 'completed'
@@ -1112,13 +1112,13 @@ foreach ($serverJobs as $sj) {
                     'status' => 'failed',
                     'completed_at' => $csNow,
                     'duration_seconds' => max(0, strtotime($csNow) - strtotime($startedAt)),
-                    'error_log' => $errorMsg,
+                    'error_log' => \BBS\Core\LogText::fit($errorMsg),
                 ], 'id = ?', [$sj['id']]);
                 $db->insert('server_log', [
                     'agent_id' => $sj['agent_id'],
                     'backup_job_id' => $sj['id'],
                     'level' => 'error',
-                    'message' => "Catalog sync failed: {$errorMsg}",
+                    'message' => "Catalog sync failed: " . \BBS\Core\LogText::fit($errorMsg),
                 ]);
                 echo date('Y-m-d H:i:s') . " Catalog sync job #{$sj['id']} failed: {$errorMsg}\n";
                 continue;
@@ -1313,14 +1313,14 @@ foreach ($serverJobs as $sj) {
                 'status' => 'failed',
                 'completed_at' => $csNow,
                 'duration_seconds' => max(0, strtotime($csNow) - strtotime($startedAt)),
-                'error_log' => $errorMsg,
+                'error_log' => \BBS\Core\LogText::fit($errorMsg),
             ], 'id = ?', [$sj['id']]);
 
             $db->insert('server_log', [
                 'agent_id' => $sj['agent_id'],
                 'backup_job_id' => $sj['id'],
                 'level' => 'error',
-                'message' => "Catalog sync failed: " . $errorMsg,
+                'message' => "Catalog sync failed: " . \BBS\Core\LogText::fit($errorMsg),
             ]);
             echo date('Y-m-d H:i:s') . " Catalog sync job #{$sj['id']} failed: {$errorMsg}\n";
         }
@@ -2389,7 +2389,7 @@ foreach ($serverJobs as $sj) {
     $finalize = $db->query(
         "UPDATE backup_jobs SET status = ?, completed_at = ?, duration_seconds = ?, error_log = ?
          WHERE id = ? AND status = 'running'",
-        [$result, $now, max(0, strtotime($now) - strtotime($startedAt)), $errorOutput ?: null, $sj['id']]
+        [$result, $now, max(0, strtotime($now) - strtotime($startedAt)), \BBS\Core\LogText::fit($errorOutput ?: null), $sj['id']]
     );
     if ($finalize->rowCount() === 0) {
         // Surface the race in the activity log too, not just stdout, so an
@@ -2412,7 +2412,7 @@ foreach ($serverJobs as $sj) {
         'agent_id' => $sj['agent_id'],
         'backup_job_id' => $sj['id'],
         'level' => $level,
-        'message' => \BBS\Core\JobType::label($sj['task_type']) . " job #{$sj['id']} {$result}" . ($errorOutput ? ": $errorOutput" : ''),
+        'message' => \BBS\Core\JobType::label($sj['task_type']) . " job #{$sj['id']} {$result}" . ($errorOutput ? ': ' . \BBS\Core\LogText::fit($errorOutput) : ''),
     ]);
 
     if ($isCheckJob && $result === 'completed' && $checkProgress && $checkProgress->problems) {
