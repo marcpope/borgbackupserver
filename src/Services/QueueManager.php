@@ -435,15 +435,25 @@ class QueueManager
                 // excludes a large tree it counts files borg will never touch
                 // (#407). The previous archive's count is the real number and
                 // needs no work to obtain.
+                // Its size is the byte target the progress bar measures
+                // against, which suits a plan whose data is a few large
+                // files (#596).
                 $expectedFiles = 0;
                 if (!empty($job['backup_plan_id'])) {
-                    $expectedFiles = (int) ($this->db->fetchOne("
-                        SELECT ar.file_count
+                    $last = $this->db->fetchOne("
+                        SELECT ar.file_count, ar.original_size
                         FROM archives ar
                         JOIN backup_jobs bj ON bj.id = ar.backup_job_id
                         WHERE bj.backup_plan_id = ? AND ar.file_count > 0
                         ORDER BY ar.id DESC LIMIT 1
-                    ", [$job['backup_plan_id']])['file_count'] ?? 0);
+                    ", [$job['backup_plan_id']]);
+                    $expectedFiles = (int) ($last['file_count'] ?? 0);
+                    if ((int) ($last['original_size'] ?? 0) > 0) {
+                        $this->db->query(
+                            "UPDATE backup_jobs SET bytes_expected = ? WHERE id = ?",
+                            [(int) $last['original_size'], $job['id']]
+                        );
+                    }
                 }
 
                 $extra = [
@@ -832,15 +842,25 @@ class QueueManager
                 // excludes a large tree it counts files borg will never touch
                 // (#407). The previous archive's count is the real number and
                 // needs no work to obtain.
+                // Its size is the byte target the progress bar measures
+                // against, which suits a plan whose data is a few large
+                // files (#596).
                 $expectedFiles = 0;
                 if (!empty($job['backup_plan_id'])) {
-                    $expectedFiles = (int) ($this->db->fetchOne("
-                        SELECT ar.file_count
+                    $last = $this->db->fetchOne("
+                        SELECT ar.file_count, ar.original_size
                         FROM archives ar
                         JOIN backup_jobs bj ON bj.id = ar.backup_job_id
                         WHERE bj.backup_plan_id = ? AND ar.file_count > 0
                         ORDER BY ar.id DESC LIMIT 1
-                    ", [$job['backup_plan_id']])['file_count'] ?? 0);
+                    ", [$job['backup_plan_id']]);
+                    $expectedFiles = (int) ($last['file_count'] ?? 0);
+                    if ((int) ($last['original_size'] ?? 0) > 0) {
+                        $this->db->query(
+                            "UPDATE backup_jobs SET bytes_expected = ? WHERE id = ?",
+                            [(int) $last['original_size'], $job['id']]
+                        );
+                    }
                 }
 
                 $extra = [

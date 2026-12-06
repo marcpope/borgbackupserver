@@ -16,14 +16,13 @@ $durLabel = \BBS\Core\TimeHelper::duration((int) ($job['duration_seconds'] ?? 0)
 $runningSince = ($job['status'] === 'running' && !empty($job['started_at'])) ? strtotime($job['started_at'] . ' UTC') : null;
 $runningLabel = $runningSince ? \BBS\Core\TimeHelper::duration(max(0, time() - $runningSince)) : '';
 
-$pct = 0;
-if (($job['files_total'] ?? 0) > 0 && $job['files_processed'] > 0) {
-    $pct = round(($job['files_processed'] / $job['files_total']) * 100);
-}
-$bytesPct = 0;
-if (($job['bytes_total'] ?? 0) > 0 && $job['bytes_processed'] > 0) {
-    $bytesPct = round(($job['bytes_processed'] / $job['bytes_total']) * 100);
-}
+$progress = \BBS\Core\JobProgress::of($job);
+$pct = (int) ($progress['percent'] ?? 0);
+$byBytes = $progress['by_bytes'];
+// While the bar runs on the last backup's size, the total is marked as an estimate.
+$bytesOf = $progress['bytes_total'] > 0
+    ? ((int) ($job['bytes_total'] ?? 0) > 0 ? '' : '~') . formatBytes($progress['bytes_total'])
+    : '';
 
 function formatBytes($bytes) {
     if (!$bytes || $bytes == 0) return '--';
@@ -38,12 +37,6 @@ $isActive = in_array($job['status'], ['queued', 'sent', 'running']);
 $isCheckJob = in_array($job['task_type'], ['repo_check', 'repo_repair', 'archive_delete'], true);
 $isServerSide = $isCheckJob || in_array($job['task_type'], ['prune', 'compact', 's3_sync', 's3_restore', 'catalog_sync', 'catalog_rebuild', 'catalog_rebuild_full', 'archive_lock']);
 $taskLabel = \BBS\Core\JobType::label($job['task_type']);
-// Restores report bytes but no file total, so fall back to the byte
-// percentage when there are no file counts to go on (#546).
-$byBytes = $pct === 0 && !$isCheckJob && $bytesPct > 0;
-if ($byBytes) {
-    $pct = $bytesPct;
-}
 ?>
 
 <style>
@@ -195,12 +188,12 @@ if ($byBytes) {
         <?php elseif ($job['status'] === 'running' && $pct > 0): ?>
             <div class="d-flex justify-content-between text-white mb-1">
                 <span class="fw-semibold"><?= $isCheckJob && !empty($job['status_message']) ? htmlspecialchars($job['status_message']) : $taskLabel . '... ' . $pct . '%' ?></span>
-                <span class="small text-white-50"><?= $isCheckJob ? '' : formatBytes($job['bytes_processed']) . ((($job['bytes_total'] ?? 0) > 0) ? ' of ' . formatBytes($job['bytes_total']) : '') . ' processed' ?></span>
+                <span class="small text-white-50"><?= $isCheckJob ? '' : formatBytes($job['bytes_processed']) . ($bytesOf !== '' ? ' of ' . $bytesOf : '') . ' processed' ?></span>
             </div>
             <div class="progress mb-1" style="height: 22px; background-color: rgba(255,255,255,0.15);">
                 <div class="progress-bar progress-bar-striped progress-bar-animated" role="progressbar"
                      style="width: <?= $pct ?>%; background-color: #5b9bd5;" aria-valuenow="<?= $pct ?>" aria-valuemin="0" aria-valuemax="100">
-                    <?= $byBytes ? formatBytes($job['bytes_processed']) . ' / ' . formatBytes($job['bytes_total']) : number_format($job['files_processed']) . ' / ' . number_format($job['files_total']) . ($isCheckJob ? '' : ' files') ?>
+                    <?= $byBytes ? formatBytes($job['bytes_processed']) . ' / ' . $bytesOf : number_format($job['files_processed']) . ' / ' . number_format($job['files_total']) . ($isCheckJob ? '' : ' files') ?>
                 </div>
             </div>
             <div class="text-white-50 small text-truncate" id="currentFile" style="max-width: 100%;"></div>
@@ -701,11 +694,11 @@ if ($job['task_type'] === 'backup_dry_run' && !empty($job['task_result'])) {
         if (!container) return;
 
         const isServerSide = ['prune','compact','s3_sync','s3_restore','repo_check','repo_repair','break_lock','catalog_sync','catalog_rebuild','catalog_rebuild_full','archive_delete','archive_lock'].includes(job.task_type);
-        let pct = (job.files_total > 0 && job.files_processed > 0) ? Math.round((job.files_processed / job.files_total) * 100) : 0;
-        // Restores report bytes but no file total: use the byte percentage (#546)
-        const byBytes = pct === 0 && !['repo_check','repo_repair','archive_delete'].includes(job.task_type)
-            && job.bytes_total > 0 && job.bytes_processed > 0;
-        if (byBytes) pct = Math.round((job.bytes_processed / job.bytes_total) * 100);
+        const progress = window.BBS.jobProgress(job);
+        const pct = progress.percent || 0;
+        const byBytes = progress.byBytes;
+        // While the bar runs on the last backup's size, the total is marked as an estimate.
+        const bytesOf = progress.bytesTotal > 0 ? (job.bytes_total > 0 ? '' : '~') + fmtBytes(progress.bytesTotal) : '';
         const isJobActive = ['queued','sent','running'].includes(job.status);
 
         if (job.status === 'completed') {
@@ -731,9 +724,9 @@ if ($job['task_type'] === 'backup_dry_run' && !empty($job['task_result'])) {
             var isCheckJob = ['repo_check','repo_repair','archive_delete'].includes(job.task_type);
             var headText = (isCheckJob && job.status_message) ? job.status_message : taskLabel + '... ' + pct + '%';
             var barText = byBytes
-                ? fmtBytes(job.bytes_processed) + ' / ' + fmtBytes(job.bytes_total)
+                ? fmtBytes(job.bytes_processed) + ' / ' + bytesOf
                 : Number(job.files_processed).toLocaleString() + ' / ' + Number(job.files_total).toLocaleString() + (isCheckJob ? '' : ' files');
-            var bytesText = isCheckJob ? '' : fmtBytes(job.bytes_processed) + (job.bytes_total > 0 ? ' of ' + fmtBytes(job.bytes_total) : '') + ' processed';
+            var bytesText = isCheckJob ? '' : fmtBytes(job.bytes_processed) + (bytesOf ? ' of ' + bytesOf : '') + ' processed';
             var currentFile = data.currentFile ? data.currentFile.replace(/\/+$/, '') : '';
             var fileHtml = currentFile ? '<div class="text-white-50 small text-truncate" style="max-width:100%;" title="' + esc(currentFile) + '">' + esc(currentFile) + '</div>' : '';
             var headerRow = container.querySelector('.d-flex.justify-content-between');

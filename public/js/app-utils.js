@@ -27,6 +27,30 @@
         return label;
     };
 
+    // How far a job has got. Same rules as BBS\Core\JobProgress::of(): a
+    // running backup in bytes against what the plan's last backup stored,
+    // held under 100 (#596); else file counts; else byte totals (#546).
+    BBS.jobProgress = function(job) {
+        const filesTotal = Number(job.files_total) || 0;
+        const filesDone = Number(job.files_processed) || 0;
+        const bytesTotal = Number(job.bytes_total) || 0;
+        const bytesDone = Number(job.bytes_processed) || 0;
+        const expected = Number(job.bytes_expected) || 0;
+        if (['repo_check', 'repo_repair', 'archive_delete'].includes(job.task_type)) {
+            return { percent: filesTotal > 0 ? Math.min(100, Math.round(filesDone / filesTotal * 100)) : null, byBytes: false, bytesTotal: 0 };
+        }
+        if (job.status === 'running' && bytesTotal <= 0 && expected > 0 && bytesDone > 0) {
+            return { percent: Math.min(99, Math.round(bytesDone / expected * 100)), byBytes: true, bytesTotal: expected };
+        }
+        if (filesTotal > 0) {
+            return { percent: Math.min(100, Math.round(filesDone / filesTotal * 100)), byBytes: false, bytesTotal: bytesTotal };
+        }
+        if (bytesTotal > 0 && bytesDone > 0) {
+            return { percent: Math.min(100, Math.round(bytesDone / bytesTotal * 100)), byBytes: true, bytesTotal: bytesTotal };
+        }
+        return { percent: null, byBytes: false, bytesTotal: bytesTotal };
+    };
+
     // Elapsed time with seconds, for a job that is still running (#533):
     // "45s", "23m 05s", "1h 23m 05s", "2d 3h 04m".
     BBS.formatElapsed = function(seconds) {

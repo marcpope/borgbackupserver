@@ -298,6 +298,7 @@ CREATE TABLE backup_jobs (
     files_processed INT DEFAULT NULL,
     bytes_total BIGINT DEFAULT NULL,
     bytes_processed BIGINT DEFAULT NULL,
+    bytes_expected BIGINT DEFAULT NULL,
     duration_seconds INT DEFAULT NULL,
     error_log TEXT DEFAULT NULL,
     task_result MEDIUMTEXT DEFAULT NULL,
