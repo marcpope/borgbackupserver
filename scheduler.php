@@ -3103,11 +3103,17 @@ if (!empty($subscribers)) {
                     // never overwrites the daily report row.
                     $weeklyReportData = $weeklyReportData
                         ?? $reportService->generate($todayDate, false, date('Y-m-d H:i:s', strtotime('-7 days')), 'weekly', false)['data'];
-                    $reportService->emailReportData($weeklyReportData, $todayDate, (int) $sub['id']);
+                    $sent = $reportService->emailReportData($weeklyReportData, $todayDate, (int) $sub['id']);
                 } else {
-                    $reportService->emailReport((int) $todayReport['id'], (int) $sub['id']);
+                    $sent = $reportService->emailReport((int) $todayReport['id'], (int) $sub['id']);
                 }
                 $freqLabel = $frequency === 'weekly' ? 'weekly' : 'daily';
+                if (!$sent) {
+                    // Not marked as sent, so the next run in this hour tries
+                    // again. The log used to say "Emailed" either way (#594).
+                    echo date('Y-m-d H:i:s') . " Report email to {$sub['email']} not sent: SMTP is off or the send failed (see the SMTP line above)\n";
+                    continue;
+                }
                 echo date('Y-m-d H:i:s') . " Emailed {$freqLabel} report to {$sub['email']}\n";
                 $db->query(
                     "INSERT INTO settings (`key`, `value`) VALUES (?, ?) ON DUPLICATE KEY UPDATE `value` = ?",

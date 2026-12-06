@@ -463,7 +463,8 @@ class ProfileApiController extends Controller
         }
 
         $prefs = [
-            'daily_report_email' => !empty($input['enabled']) ? 1 : 0,
+            // A field left out keeps its value; "enabled" used to turn reports off.
+            'daily_report_email' => array_key_exists('enabled', $input) ? (!empty($input['enabled']) ? 1 : 0) : (int) $user['daily_report_email'],
             // hour is 0–23 in the user's own timezone, as on the web form
             'daily_report_hour' => max(0, min(23, (int) ($input['hour'] ?? $user['daily_report_hour']))),
             'report_frequency' => $frequency,
