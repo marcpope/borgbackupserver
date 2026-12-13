@@ -42,7 +42,11 @@ class TwoFactorService
     public function verifyTotp(string $secret, string $code): bool
     {
         $totp = TOTP::createFromSecret($secret);
-        return $totp->verify($code, null, 1);
+        // otphp's leeway is in seconds, not periods: 1 rejected a code typed
+        // a moment after its 30-second window ended, or from a phone whose
+        // clock was a few seconds off. 29 is the most otphp allows (below
+        // the period), so the codes on either side are accepted near a change.
+        return $totp->verify($code, null, 29);
     }
 
     public function enableTotp(int $userId, string $secret): void
