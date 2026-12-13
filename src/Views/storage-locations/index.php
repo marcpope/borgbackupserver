@@ -1531,8 +1531,11 @@ function applyRemotePreset(select, form) {
                         </div>
                         <div class="form-check mb-2">
                             <input class="form-check-input" type="checkbox" name="is_default" id="defLoc<?= $loc['id'] ?>"
-                                   <?= $loc['is_default'] ? 'checked' : '' ?>>
+                                   <?= $loc['is_default'] ? 'checked disabled' : '' ?>>
                             <label class="form-check-label small" for="defLoc<?= $loc['id'] ?>">Default location</label>
+                            <?php if ($loc['is_default']): ?>
+                            <div class="form-text">To change the default, make another location the default.</div>
+                            <?php endif; ?>
                         </div>
                         <button type="submit" class="btn btn-sm btn-primary">Save</button>
                     </form>

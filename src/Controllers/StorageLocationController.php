@@ -167,7 +167,10 @@ class StorageLocationController extends Controller
         // The edit form doesn't offer the path — repositories live under it, so
         // moving one is a filesystem operation rather than a settings change.
         $path = rtrim(trim($_POST['path'] ?? $location['path']), '/');
-        $isDefault = !empty($_POST['is_default']) ? 1 : 0;
+        // The default stays the default until another location takes it over:
+        // unticking it here left no default, and repositories with no location
+        // of their own stopped being counted anywhere (#590).
+        $isDefault = (!empty($_POST['is_default']) || $location['is_default']) ? 1 : 0;
 
         if (empty($label) || empty($path)) {
             $this->flash('danger', 'Label and path are required.');
@@ -507,13 +510,6 @@ class StorageLocationController extends Controller
 
     public function updateAllowedPaths(): void
     {
-        $locations = $this->db->fetchAll("SELECT path FROM storage_locations");
-        $paths = array_column($locations, 'path');
-
-        $cmd = ['sudo', '/usr/local/bin/bbs-ssh-helper', 'update-allowed-paths'];
-        foreach ($paths as $p) {
-            $cmd[] = $p;
-        }
-        exec(implode(' ', array_map('escapeshellarg', $cmd)) . ' 2>&1', $output, $ret);
+        \BBS\Services\StorageLocationService::syncAllowedPaths();
     }
 }

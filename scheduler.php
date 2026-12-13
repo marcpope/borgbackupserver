@@ -2759,6 +2759,21 @@ if ((int) date('i') % 15 === 0) {
     }
 }
 
+// Step 5c: Every install has a default storage location, and every local
+// repository a location (#590). Fresh installs never got one, so their
+// repositories were stored with none and missed every per-location count.
+if ((int) date('i') % 15 === 0) {
+    $ensured = \BBS\Services\StorageLocationService::ensureDefault();
+    if ($ensured['created']) {
+        echo date('Y-m-d H:i:s') . " Created a default storage location from storage_path\n";
+    } elseif ($ensured['made_default']) {
+        echo date('Y-m-d H:i:s') . " Made storage location #{$ensured['default_id']} (storage_path) the default\n";
+    }
+    if ($ensured['assigned'] > 0) {
+        echo date('Y-m-d H:i:s') . " Assigned {$ensured['assigned']} local repositories to the default storage location\n";
+    }
+}
+
 // Step 6: Check storage for low disk space.
 // One server-wide threshold (Settings → General), which is also what
 // /api/v1/health reports its storage warning from. Users can still mute the
