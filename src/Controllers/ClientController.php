@@ -1578,12 +1578,18 @@ class ClientController extends Controller
             $this->redirect("/clients/{$id}?tab=restore");
         }
 
+        // The extraction can take many minutes. Holding the session that long
+        // left every other page in this browser waiting until it finished
+        // (#601), so the lock goes now and comes back only to save an error.
+        session_write_close();
+
         // The extraction and streaming live in ArchiveDownloadService so the
         // API shares one implementation rather than a second copy of the most
         // intricate path in the app.
         try {
             (new \BBS\Services\ArchiveDownloadService())->stream($agent, $archive, is_array($selectedFiles) ? $selectedFiles : []);
         } catch (\Exception $e) {
+            session_start();
             $this->flash('danger', 'Download failed: ' . $e->getMessage());
             $this->redirect("/clients/{$id}?tab=restore");
         }
@@ -1619,11 +1625,13 @@ class ClientController extends Controller
             $this->redirect("/clients/{$id}?tab=restore");
         }
 
+        session_write_close(); // as in download() (#601)
         try {
             $groups = (new \BBS\Services\ArchiveDatabaseService())->groups($id, $archiveId, $archive['databases_backed_up']);
             $paths = \BBS\Services\ArchiveDatabaseService::downloadPaths($groups, $configId, $config['slug'], $names);
             (new \BBS\Services\ArchiveDownloadService())->stream($agent, $archive, $paths);
         } catch (\Exception $e) {
+            session_start();
             $this->flash('danger', 'Download failed: ' . $e->getMessage());
             $this->redirect("/clients/{$id}?tab=restore");
         }

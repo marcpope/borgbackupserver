@@ -341,6 +341,10 @@ class StorageLocationController extends Controller
             $this->json(['success' => false, 'error' => 'Invalid backup filename'], 400);
         }
 
+        // Fetching and streaming a large backup takes a while; release the
+        // session so the rest of the app stays usable meanwhile (#601).
+        session_write_close();
+
         $s3Service = new \BBS\Services\S3SyncService();
         $creds = $s3Service->resolveCredentials(['credential_source' => 'global']);
         if (empty($creds['bucket']) || empty($creds['access_key'])) {
