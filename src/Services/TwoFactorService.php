@@ -11,6 +11,9 @@ use BaconQrCode\Writer;
 
 class TwoFactorService
 {
+    /** Seconds either side of now a code may come from; see verifyTotp(). */
+    private const LEEWAY = 29;
+
     private Database $db;
 
     public function __construct()
@@ -39,14 +42,45 @@ class TwoFactorService
         return $writer->writeString($totp->getProvisioningUri());
     }
 
-    public function verifyTotp(string $secret, string $code): bool
+    /**
+     * Check a code from the authenticator app. With a user id the code is
+     * also spent: RFC 6238 section 5.2 says a verifier must not accept an OTP
+     * again once it has been validated, so the time step the code belongs to
+     * is recorded, and from then on a code from that step or an earlier one
+     * is refused. The conditional UPDATE lets only one of two simultaneous
+     * requests with the same code through.
+     */
+    public function verifyTotp(string $secret, string $code, ?int $userId = null): bool
     {
         $totp = TOTP::createFromSecret($secret);
+        $now = time();
         // otphp's leeway is in seconds, not periods: 1 rejected a code typed
         // a moment after its 30-second window ended, or from a phone whose
         // clock was a few seconds off. 29 is the most otphp allows (below
         // the period), so the codes on either side are accepted near a change.
-        return $totp->verify($code, null, 29);
+        if (!$totp->verify($code, $now, self::LEEWAY)) {
+            return false;
+        }
+        if ($userId === null) {
+            return true;
+        }
+
+        $step = null;
+        foreach ([$now - self::LEEWAY, $now, $now + self::LEEWAY] as $at) {
+            if (hash_equals($totp->at($at), $code)) {
+                $step = intdiv($at - $totp->getEpoch(), $totp->getPeriod());
+                break;
+            }
+        }
+        if ($step === null) {
+            return false;
+        }
+
+        return $this->db->query(
+            "UPDATE users SET totp_last_step = ?
+              WHERE id = ? AND (totp_last_step IS NULL OR totp_last_step < ?)",
+            [$step, $userId, $step]
+        )->rowCount() === 1;
     }
 
     public function enableTotp(int $userId, string $secret): void
@@ -65,6 +99,7 @@ class TwoFactorService
             'totp_secret' => null,
             'totp_enabled' => 0,
             'totp_enabled_at' => null,
+            'totp_last_step' => null,
         ], 'id = ?', [$userId]);
         $this->db->delete('recovery_codes', 'user_id = ?', [$userId]);
     }

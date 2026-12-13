@@ -154,7 +154,7 @@ class MobileAuthController extends Controller
         $recoveryRemaining = null;
 
         $secret = $twoFactor->getUserSecret($userId);
-        if ($secret && $twoFactor->verifyTotp($secret, $code)) {
+        if ($secret && $twoFactor->verifyTotp($secret, $code, $userId)) {
             $valid = true;
         }
 

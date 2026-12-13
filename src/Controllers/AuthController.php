@@ -324,7 +324,7 @@ class AuthController extends Controller
         $valid = false;
 
         $secret = $twoFactor->getUserSecret($userId);
-        if ($secret && $twoFactor->verifyTotp($secret, $code)) {
+        if ($secret && $twoFactor->verifyTotp($secret, $code, (int) $userId)) {
             $valid = true;
         }
 

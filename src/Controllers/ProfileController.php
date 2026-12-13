@@ -167,7 +167,7 @@ class ProfileController extends Controller
         }
 
         $twoFactor = new TwoFactorService();
-        if (!$twoFactor->verifyTotp($secret, $code)) {
+        if (!$twoFactor->verifyTotp($secret, $code, (int) $_SESSION['user_id'])) {
             $this->flash('danger', 'Invalid code. Please try again.');
             $this->redirect('/profile?tab=2fa&step=verify');
         }

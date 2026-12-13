@@ -373,7 +373,7 @@ class ProfileApiController extends Controller
             $this->json(['error' => '2FA setup expired. Start over.'], 410);
         }
 
-        if (!$twoFactor->verifyTotp($secret, $code)) {
+        if (!$twoFactor->verifyTotp($secret, $code, (int) $userId)) {
             $this->json(['error' => 'Invalid code. Please try again.'], 401);
         }
 
