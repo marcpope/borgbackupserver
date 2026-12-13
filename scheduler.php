@@ -3635,24 +3635,32 @@ if ((int) date('i') === 30) {
     // Prune orphaned PHP session files. On Docker installs where PHP writes
     // sessions into $TMPDIR (/var/bbs/tmp), there's no systemd timer or cron
     // to clean them up, so files accumulate unboundedly.
+    //
+    // Only a signed-in session is kept for 30 days. An empty file holds
+    // nothing and goes after an hour; one without a user_id (a login form
+    // that was never sent, a 2FA prompt left open) goes after a day (#131).
     $sessionDirs = array_unique(array_filter([
         ini_get('session.save_path') ?: null,
         sys_get_temp_dir(),
         '/var/bbs/tmp',
         '/var/lib/php/sessions',
     ]));
-    $cutoff = time() - (30 * 86400);
+    $now = time();
     $sessionDeleted = 0;
     foreach ($sessionDirs as $dir) {
         if (!is_dir($dir)) continue;
         foreach (glob($dir . '/sess_*') ?: [] as $file) {
-            if (is_file($file) && @filemtime($file) < $cutoff) {
-                if (@unlink($file)) $sessionDeleted++;
-            }
+            $mtime = @filemtime($file);
+            if (!is_file($file) || $mtime === false) continue;
+            $age = $now - $mtime;
+            $expired = $age > 30 * 86400
+                || ($age > 3600 && @filesize($file) === 0)
+                || ($age > 86400 && !preg_match('/(^|[;}])user_id\|/', (string) @file_get_contents($file)));
+            if ($expired && @unlink($file)) $sessionDeleted++;
         }
     }
     if ($sessionDeleted > 0) {
-        echo date('Y-m-d H:i:s') . " Pruned {$sessionDeleted} PHP session files older than 30 days\n";
+        echo date('Y-m-d H:i:s') . " Pruned {$sessionDeleted} PHP session files\n";
     }
 }
 

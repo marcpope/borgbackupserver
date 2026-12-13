@@ -35,6 +35,19 @@ class App
                 'secure' => $isHttps,
             ]);
             session_start();
+
+            // A request that came without a session cookie and stored nothing
+            // leaves no session file. Scanners, uptime checks and the Docker
+            // health check send no cookie, and each of their requests used to
+            // leave an empty sess_* file behind (#131). Only a brand-new id is
+            // removed: no other request can be using it yet.
+            if (!isset($_COOKIE[session_name()])) {
+                register_shutdown_function(static function () {
+                    if (session_status() === PHP_SESSION_ACTIVE && empty($_SESSION)) {
+                        session_destroy();
+                    }
+                });
+            }
         }
         $this->router = new \AltoRouter();
     }
