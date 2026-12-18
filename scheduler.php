@@ -423,17 +423,21 @@ foreach ($wolJobs as $wj) {
 // database never has one machine judging another's processes.
 $thisHost = substr((string) gethostname(), 0, 64);
 $orphanedServerJobs = $db->fetchAll("
-    SELECT id, task_type, worker_pid, agent_id, repository_id, started_at
-    FROM backup_jobs
-    WHERE status = 'running'
-      AND worker_pid IS NOT NULL
-      AND worker_host = ?
-      AND task_type IN ('prune', 'compact', 's3_sync', 's3_restore', 'repo_check', 'repo_repair',
-                        'break_lock', 'catalog_sync', 'catalog_rebuild', 'catalog_rebuild_full',
-                        'archive_delete', 'archive_lock')
+    SELECT bj.id, bj.task_type, bj.worker_pid, bj.agent_id, bj.repository_id, bj.started_at,
+           a.name AS agent_name, r.name AS repo_name, pc.name AS dest_name
+    FROM backup_jobs bj
+    LEFT JOIN agents a ON a.id = bj.agent_id
+    LEFT JOIN repositories r ON r.id = bj.repository_id
+    LEFT JOIN plugin_configs pc ON pc.id = bj.plugin_config_id
+    WHERE bj.status = 'running'
+      AND bj.worker_pid IS NOT NULL
+      AND bj.worker_host = ?
+      AND bj.task_type IN ('prune', 'compact', 's3_sync', 's3_restore', 'repo_check', 'repo_repair',
+                           'break_lock', 'catalog_sync', 'catalog_rebuild', 'catalog_rebuild_full',
+                           'archive_delete', 'archive_lock')
       -- A grace period so a worker that has just claimed its job and not yet
       -- been seen by /proc is never mistaken for a dead one.
-      AND started_at < DATE_SUB(NOW(), INTERVAL 2 MINUTE)
+      AND bj.started_at < DATE_SUB(NOW(), INTERVAL 2 MINUTE)
 ", [$thisHost]);
 
 foreach ($orphanedServerJobs as $oj) {
@@ -468,6 +472,26 @@ foreach ($orphanedServerJobs as $oj) {
         'level' => 'warning',
         'message' => \BBS\Core\JobType::label($oj['task_type']) . " job #{$oj['id']} was released — the process running it (pid {$oj['worker_pid']}) is gone",
     ]);
+
+    // The worker died before it could raise its own alert, so raise it here.
+    // A sync that hung on an unreachable target otherwise failed unseen (#602).
+    $repoName = $oj['repo_name'] ?? 'unknown';
+    $agentName = $oj['agent_name'] ?? 'unknown';
+    $orphanAlert = match ($oj['task_type']) {
+        's3_sync' => ['s3_sync_failed', "Offsite sync to \"" . ($oj['dest_name'] ?? 'offsite') . "\" failed for repository \"{$repoName}\" on client \"{$agentName}\""],
+        'repo_check' => ['repo_check_failed', "Repository check failed for repository \"{$repoName}\" on client \"{$agentName}\""],
+        default => null,
+    };
+    if ($orphanAlert) {
+        $notificationService = $notificationService ?? new NotificationService();
+        $notificationService->notify(
+            $orphanAlert[0],
+            $oj['agent_id'] ? (int)$oj['agent_id'] : null,
+            $oj['repository_id'] ? (int)$oj['repository_id'] : null,
+            $orphanAlert[1] . ' — the process running it stopped without reporting a result',
+            'critical'
+        );
+    }
 
     echo date('Y-m-d H:i:s') . " Released orphaned server-side job #{$oj['id']} ({$oj['task_type']}) — worker pid {$oj['worker_pid']} is gone\n";
 }
@@ -770,6 +794,9 @@ foreach ($serverJobs as $sj) {
                 'critical'
             );
         } elseif ($s3Result === 'completed') {
+            // A good sync ends the failure, so the next failure alerts again
+            // instead of only bumping the old entry's count (#602).
+            $notificationService->resolve('s3_sync_failed', $sj['agent_id'], $sj['repository_id'] ? (int)$sj['repository_id'] : null);
             $repoName = $s3Repo['name'] ?? 'unknown';
             $agentName = $s3Agent['name'] ?? 'unknown';
             $notificationService->notify(
@@ -2459,6 +2486,39 @@ foreach ($serverJobs as $sj) {
         ? ': ' . mb_substr(preg_replace('/\s+/', ' ', trim($errorOutput)), 0, 300)
         : '';
     echo date('Y-m-d H:i:s') . " Server-side {$sj['task_type']} job #{$sj['id']}: {$result}{$logReason}\n";
+
+    // Checks and compacts run here, not on the agent, so their alerts are
+    // raised here too. borg check exits 1 when it finds damage, which lands
+    // as "completed" with problems, so that counts as a failed check.
+    if (in_array($sj['task_type'], ['repo_check', 'compact'], true)) {
+        $notificationService = $notificationService ?? new NotificationService();
+        $repoRef = $sj['repository_id'] ? (int) $sj['repository_id'] : null;
+        $agentName = $db->fetchOne("SELECT name FROM agents WHERE id = ?", [$sj['agent_id']])['name'] ?? 'unknown';
+        $repoName = $repo['name'] ?? 'unknown';
+        if ($sj['task_type'] === 'repo_check') {
+            $checkProblems = $checkProgress ? $checkProgress->problems : [];
+            if ($result === 'failed' || $checkProblems) {
+                $reason = $errorOutput ?: implode('; ', array_slice($checkProblems, 0, 5));
+                $notificationService->notify(
+                    'repo_check_failed',
+                    $sj['agent_id'],
+                    $repoRef,
+                    "Repository check failed for repository \"{$repoName}\" on client \"{$agentName}\"" . ($reason !== '' ? ' — ' . mb_substr($reason, 0, 300) : ''),
+                    'critical'
+                );
+            } else {
+                $notificationService->resolve('repo_check_failed', $sj['agent_id'], $repoRef);
+            }
+        } elseif ($result === 'completed') {
+            $notificationService->notify(
+                'repo_compact_done',
+                $sj['agent_id'],
+                $repoRef,
+                "Repository compact completed for repository \"{$repoName}\" on client \"{$agentName}\"",
+                'info'
+            );
+        }
+    }
 
     // After successful prune, sync archives table with actual repo contents
     if ($result === 'completed' && $sj['task_type'] === 'prune') {

@@ -686,6 +686,8 @@ class AgentApiController extends Controller
                         'critical'
                     );
                 } elseif ($result === 'completed') {
+                    // Clear the last failure so the next one alerts again (#602).
+                    $notificationService->resolve('restore_failed', $agent['id'], $job['backup_plan_id'] ? (int)$job['backup_plan_id'] : null);
                     $notificationService->notify(
                         'restore_completed',
                         $agent['id'],
@@ -696,30 +698,8 @@ class AgentApiController extends Controller
                 }
                 break;
 
-            case 'check':
-                if ($result === 'failed') {
-                    $notificationService->notify(
-                        'repo_check_failed',
-                        $agent['id'],
-                        $job['repository_id'] ? (int)$job['repository_id'] : null,
-                        "Repository check failed on client \"{$agent['name']}\"" . ($planName ? " for plan \"{$planName}\"" : '') .
-                            " — " . ($input['error_log'] ?? 'unknown error'),
-                        'critical'
-                    );
-                }
-                break;
-
-            case 'compact':
-                if ($result === 'completed') {
-                    $notificationService->notify(
-                        'repo_compact_done',
-                        $agent['id'],
-                        $job['repository_id'] ? (int)$job['repository_id'] : null,
-                        "Repository compact completed on client \"{$agent['name']}\"" . ($planName ? " for plan \"{$planName}\"" : ''),
-                        'info'
-                    );
-                }
-                break;
+            // Checks and compacts run on the server; scheduler.php raises
+            // their alerts.
         }
 
         // Email notification on failure
