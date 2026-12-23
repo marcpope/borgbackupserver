@@ -56,7 +56,7 @@ if not hasattr(subprocess, "run"):
     subprocess.run = _subprocess_run
     subprocess.CompletedProcess = _CompletedProcess
 
-AGENT_VERSION = "2.102.1"
+AGENT_VERSION = "2.102.5"
 
 # Ed25519 public keys, hex, that may sign an update to this script and to
 # the start wrapper. Kept in step with agent/signing-key.pub. An update the
@@ -2151,6 +2151,21 @@ def _checked_db_name(db):
     if not name or name.startswith("-") or "/" in name or "\\" in name or "\0" in name or name in (".", ".."):
         raise Exception("Refusing to dump database with unsafe name {!r}".format(name))
     return name
+
+
+def _checked_restore_names(db_entry):
+    """(database, mode, target) of one restore entry. Both names end up in file
+    paths, client arguments and a CREATE DATABASE statement, so anything that
+    could be read as more than a name is refused. psql and pg_dump take a name
+    with "=" in it as a connection string."""
+    mode = db_entry.get("mode", "replace")
+    db_name = str(db_entry.get("database") or "")
+    target = str(db_entry.get("target_name") or "{}_copy".format(db_name)) if mode == "rename" else db_name
+    for name in (db_name, target):
+        if (not name or name.startswith("-") or name in (".", "..")
+                or re.search(r'[/\\\\`"\'=;\x00-\x1f]', name)):
+            raise Exception("refusing to restore a database with unsafe name {!r}".format(name))
+    return db_name, mode, target
 
 
 _DUMP_DIR_DENIED = ("/", "/root", "/etc", "/var", "/usr", "/home", "/boot", "/dev",
@@ -4377,9 +4392,11 @@ def execute_restore_pg(config, task):
     errors = []
     total = len(databases)
     for i, db_entry in enumerate(databases):
-        db_name = db_entry.get("database")
-        mode = db_entry.get("mode", "replace")
-        target_db = db_entry.get("target_name", "{}_copy".format(db_name)) if mode == "rename" else db_name
+        try:
+            db_name, mode, target_db = _checked_restore_names(db_entry)
+        except Exception as e:
+            errors.append(str(e))
+            continue
 
         # Find the dump file
         if compress:
@@ -4598,9 +4615,11 @@ def _execute_restore_mysql(config, task, login):
     errors = []
     total = len(databases)
     for i, db_entry in enumerate(databases):
-        db_name = db_entry.get("database")
-        mode = db_entry.get("mode", "replace")  # replace or rename
-        target_db = db_entry.get("target_name", "{}_copy".format(db_name)) if mode == "rename" else db_name
+        try:
+            db_name, mode, target_db = _checked_restore_names(db_entry)
+        except Exception as e:
+            errors.append(str(e))
+            continue
 
         # Find the dump file
         if per_database:
@@ -4832,9 +4851,11 @@ def execute_restore_mongo(config, task):
     total = len(databases)
     try:
         for i, db_entry in enumerate(databases):
-            db_name = db_entry.get("database")
-            mode = db_entry.get("mode", "replace")
-            target_db = db_entry.get("target_name", "{}_copy".format(db_name)) if mode == "rename" else db_name
+            try:
+                db_name, mode, target_db = _checked_restore_names(db_entry)
+            except Exception as e:
+                errors.append(str(e))
+                continue
 
             # mongodump creates dump_dir/db_name/ directory
             db_dump_path = os.path.join(dump_dir, db_name)
@@ -7211,4 +7232,4 @@ def main():
 
 if __name__ == "__main__":
     main()
-# bbs-signature: v1 bhSWaP7cgsWH2e9QBifu084MfQvkSZ+pcQ8ei4VKmVlemERFm+YJCQIgofD2m+nf3mPnC5p8xlTOfRz7tS8eCQ==
+# bbs-signature: v1 GGS8ZuNT/aVrt4cK5qfwIi2y3vKkmSTXNACXcmhs/wNjEOOLQ0iv2+NpEvX+TYiDaVeQXbldVzS9Jb+GACH7Dg==

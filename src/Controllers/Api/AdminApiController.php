@@ -5278,18 +5278,13 @@ class AdminApiController extends Controller
         }
 
         // Same shape the web builds, including the rename target sanitising.
-        $restoreDatabases = [];
-        foreach ($databases as $entry) {
-            $name = is_array($entry) ? ($entry['name'] ?? '') : (string) $entry;
-            $mode = is_array($entry) ? ($entry['mode'] ?? 'replace') : 'replace';
-            if ($name === '' || !in_array($mode, ['replace', 'rename'], true)) {
-                continue;
-            }
-            $item = ['database' => $name, 'mode' => $mode];
-            if ($mode === 'rename' && !empty($entry['target_name'])) {
-                $item['target_name'] = preg_replace('/[^a-zA-Z0-9_]/', '', $entry['target_name']);
-            }
-            $restoreDatabases[] = $item;
+        try {
+            $restoreDatabases = \BBS\Services\ArchiveDatabaseService::restoreSelection(
+                $archive['databases_backed_up'],
+                $databases
+            );
+        } catch (\InvalidArgumentException $e) {
+            $this->json(['error' => $e->getMessage()], 422);
         }
         if (empty($restoreDatabases)) {
             $this->json(['error' => 'No valid databases selected'], 422);

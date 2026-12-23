@@ -99,6 +99,50 @@ class ArchiveDatabaseService
         return $groups;
     }
 
+    /**
+     * What a restore job stores for the databases picked in the web form or
+     * sent to the API. Only names recorded in the archive are accepted, and a
+     * rename always carries its target, so the agent never has to build a
+     * name from what the browser sent.
+     *
+     * @return array<int, array{database: string, mode: string, target_name?: string}>
+     */
+    public static function restoreSelection(?string $databasesBackedUp, array $entries): array
+    {
+        $data = json_decode($databasesBackedUp ?? '', true);
+        $groups = !empty($data['groups']) ? $data['groups'] : [$data];
+        $available = [];
+        foreach ($groups as $group) {
+            foreach ((array) ($group['databases'] ?? []) as $db) {
+                $available[(string) $db] = true;
+            }
+        }
+
+        $selection = [];
+        foreach ($entries as $entry) {
+            $name = is_array($entry) ? ($entry['name'] ?? '') : $entry;
+            $mode = is_array($entry) ? ($entry['mode'] ?? 'replace') : 'replace';
+            if (!is_scalar($name) || (string) $name === '' || !in_array($mode, ['replace', 'rename'], true)) {
+                continue;
+            }
+            $name = (string) $name;
+            if (!isset($available[$name])) {
+                throw new \InvalidArgumentException('A selected database is not in this archive.');
+            }
+            $item = ['database' => $name, 'mode' => $mode];
+            if ($mode === 'rename') {
+                $target = is_scalar($entry['target_name'] ?? null) ? (string) $entry['target_name'] : '';
+                $target = preg_replace('/[^a-zA-Z0-9_]/', '', $target);
+                $item['target_name'] = $target !== ''
+                    ? $target
+                    : preg_replace('/[^a-zA-Z0-9_]/', '', $name) . '_copy';
+            }
+            $selection[] = $item;
+        }
+
+        return $selection;
+    }
+
     /** Resolve only recorded dump paths, never paths supplied by the browser. */
     public static function downloadPaths(array $groups, int $configId, string $engine, array $selectedNames): array
     {
