@@ -318,10 +318,7 @@ class RemoteSshService
             }
 
             fclose($pipes[0]);
-            $stdout = stream_get_contents($pipes[1]);
-            $stderr = stream_get_contents($pipes[2]);
-            fclose($pipes[1]);
-            fclose($pipes[2]);
+            [$stdout, $stderr] = self::drainPipes($pipes[1], $pipes[2]);
             $exitCode = proc_close($proc);
 
             return [
@@ -335,6 +332,44 @@ class RemoteSshService
         } finally {
             $this->cleanupTempKey($keyFile);
         }
+    }
+
+    /**
+     * Read a process's stdout and stderr to EOF at the same time, then close
+     * them. Reading one after the other deadlocks once borg fills the 64 KB
+     * stderr buffer, e.g. `prune --list` on a repo with a few hundred
+     * archives (#384, #606).
+     *
+     * @return array{0: string, 1: string} stdout, stderr
+     */
+    private static function drainPipes($stdoutPipe, $stderrPipe): array
+    {
+        $open = [$stdoutPipe, $stderrPipe];
+        $output = ['', ''];
+        foreach ($open as $pipe) {
+            stream_set_blocking($pipe, false);
+        }
+        while ($open) {
+            $read = array_values($open);
+            $write = null;
+            $except = null;
+            if (stream_select($read, $write, $except, 5) === false) {
+                break;
+            }
+            foreach ($open as $i => $pipe) {
+                $output[$i] .= (string) fread($pipe, 65536);
+                if (feof($pipe)) {
+                    fclose($pipe);
+                    unset($open[$i]);
+                }
+            }
+        }
+        // If stream_select errored out, close whatever is left so
+        // proc_close can't block on open pipes.
+        foreach ($open as $pipe) {
+            fclose($pipe);
+        }
+        return $output;
     }
 
     /**
