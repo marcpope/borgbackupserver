@@ -12,7 +12,7 @@ The developer has made a system for provisioning Demos at no cost here: [Borg Ba
 ## Features
 
 - **Agent-based architecture** — endpoints check-in with the server for tasks, the server doesn't need ssh access to the agent
-- **SSH with append-only security** — agents can only backup or restore, can't delete or prune
+- **SSH with append-only security** — a client's SSH key only reaches its own repositories, append-only. If a client deletes backup data, the repository is locked, admins are alerted and the deletes can be undone
 - **FULL Encryption** - Software keeps everything encrypted at rest for enhanced security
 - **Setup wizard** — browser-based installer configures database, admin account, and storage quicky
 - **Real-time progress** — live progress bars during backups with detailed logging
@@ -131,7 +131,7 @@ queries behind them read the whole job history.
 
 - **HTTPS** for control plane (task polling, progress, status)
 - **SSH** for data plane (borg backup/restore via `borg serve`)
-- **Append-only** — agents cannot delete existing archives; pruning runs server-side
+- **Append-only and repository lock** — pruning runs server-side. borg still accepts a delete from an append-only client but keeps the data until the next compact; BBS checks for that before any prune or compact, locks the repository and can undo it (repositories stored on the BBS server)
 
 ---
 

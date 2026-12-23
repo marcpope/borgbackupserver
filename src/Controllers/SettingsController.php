@@ -298,7 +298,7 @@ class SettingsController extends Controller
         // reset. A form that predates this (a page left open across an update)
         // sends nothing, and then only the boxes actually ticked are written —
         // it can still turn something on, never silently off.
-        $checkboxKeys = ['maintenance_mode', 'email_on_backup_failed', 'email_on_backup_warning', 'email_on_agent_offline', 'email_on_storage_low', 'email_on_missed_schedule', 'apprise_on_backup_failed', 'apprise_on_backup_warning', 'apprise_on_agent_offline', 'apprise_on_storage_low', 'apprise_on_missed_schedule', 'force_2fa', 'debug_mode', 'self_backup_enabled', 'self_backup_catalogs', 'telemetry_opt_out', 'inapp_notify_success_events', 'auto_retry_failed_backups', 'auto_update_agents', 'precount_files'];
+        $checkboxKeys = ['maintenance_mode', 'email_on_backup_failed', 'email_on_backup_warning', 'email_on_agent_offline', 'email_on_storage_low', 'email_on_repo_locked', 'email_on_missed_schedule', 'apprise_on_backup_failed', 'apprise_on_backup_warning', 'apprise_on_agent_offline', 'apprise_on_storage_low', 'apprise_on_repo_locked', 'apprise_on_missed_schedule', 'force_2fa', 'debug_mode', 'self_backup_enabled', 'self_backup_catalogs', 'telemetry_opt_out', 'inapp_notify_success_events', 'auto_retry_failed_backups', 'auto_update_agents', 'precount_files'];
 
         if (array_key_exists('_checkboxes', $_POST)) {
             $declared = array_filter(array_map('trim', explode(',', (string) $_POST['_checkboxes'])));

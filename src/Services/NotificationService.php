@@ -202,6 +202,7 @@ class NotificationService
             'agent_offline' => 'Client Offline',
             'agent_online' => 'Client Online',
             // Repositories
+            'repo_locked' => 'Repository Locked',
             'repo_check_failed' => 'Check Failed',
             'repo_compact_done' => 'Compact Done',
             // Storage

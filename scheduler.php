@@ -58,6 +58,23 @@ foreach (array_slice($argv ?? [], 1) as $arg) {
 }
 $isWorker = $onlyJobId !== null;
 
+// Checking repositories for deletes made by a client reads everything
+// written since the last check, so it gets its own process too.
+if (in_array('--check-repos', $argv ?? [], true)) {
+    $checkLock = fopen(sys_get_temp_dir() . '/bbs-check-repos.lock', 'c');
+    if (!$checkLock || !flock($checkLock, LOCK_EX | LOCK_NB)) {
+        exit(0);
+    }
+    $lockService = new \BBS\Services\RepositoryLockService();
+    foreach ($lockService->due() as $dueRepoId) {
+        $lockedReason = $lockService->check($dueRepoId);
+        if ($lockedReason !== null) {
+            echo date('Y-m-d H:i:s') . " Repository #{$dueRepoId} locked: {$lockedReason}\n";
+        }
+    }
+    exit(0);
+}
+
 // The worker needs this for getServerSideJobs(); everything else in steps 1-4
 // is scheduling work that belongs to the scheduling pass alone.
 $queueManager = new QueueManager();
@@ -548,7 +565,8 @@ try {
             "SELECT r.id, r.agent_id, r.path, r.name, r.storage_type, r.storage_location_id, a.id AS archive_id
              FROM repositories r
              JOIN archives a ON a.repository_id = r.id
-             WHERE a.created_at < DATE_SUB(NOW(), INTERVAL 30 MINUTE)"
+             WHERE a.created_at < DATE_SUB(NOW(), INTERVAL 30 MINUTE)
+               AND r.locked_at IS NULL"
         );
         $needsRebuild = [];
         foreach ($repos as $row) {
@@ -642,6 +660,16 @@ if ($isWorker) {
         exec($cmd);
         echo date('Y-m-d H:i:s') . " Dispatched server-side job #{$pending['id']} ({$pending['task_type']}) to its own process\n";
     }
+
+    // Same again for the hourly look at what clients wrote.
+    if ((new \BBS\Services\RepositoryLockService())->due()) {
+        exec(sprintf(
+            'nohup %s %s --check-repos 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- %s &',
+            escapeshellarg(PHP_BINARY),
+            escapeshellarg(__FILE__),
+            $redirect
+        ));
+    }
 }
 
 foreach ($serverJobs as $sj) {
@@ -688,6 +716,28 @@ foreach ($serverJobs as $sj) {
     }
 
     echo date('Y-m-d H:i:s') . " Executing server-side: job #{$sj['id']} ({$sj['task_type']})\n";
+
+    // Before anything here builds on what the client wrote (a compact makes
+    // its deletes final, a sync copies them offsite), check it for deletes.
+    $lockService = $lockService ?? new \BBS\Services\RepositoryLockService();
+    if (!$isRemoteSsh && !empty($sj['repository_id']) && $sj['task_type'] !== 's3_restore') {
+        $lockedReason = $lockService->check((int) $sj['repository_id'], (int) $sj['id']);
+        if ($lockedReason !== null) {
+            $db->update('backup_jobs', [
+                'status' => 'failed',
+                'completed_at' => date('Y-m-d H:i:s'),
+                'error_log' => "The repository is locked. {$lockedReason}",
+            ], "id = ? AND status = 'running'", [$sj['id']]);
+            echo date('Y-m-d H:i:s') . " Job #{$sj['id']} not run, repository locked: {$lockedReason}\n";
+            continue;
+        }
+        if ($sj['task_type'] !== 'break_lock') {
+            $lockService->settleAfterUndo((int) $sj['repository_id']);
+        }
+        if (in_array($sj['task_type'], ['prune', 'compact', 'repo_repair', 'archive_delete', 'archive_lock'], true)) {
+            $lockService->beforeServerWrite((int) $sj['repository_id']);
+        }
+    }
 
     // S3 sync — uses rclone, not borg (skip for remote SSH repos — already offsite)
     if ($sj['task_type'] === 's3_sync') {
@@ -942,6 +992,11 @@ foreach ($serverJobs as $sj) {
             if ($clearRet === 0) {
                 echo date('Y-m-d H:i:s') . "   Cleared borg cache for {$sj['ssh_unix_user']}\n";
             }
+        }
+
+        // Other data under the same name: start checking it from scratch.
+        if ($sj['repository_id']) {
+            $lockService->forget((int) $sj['repository_id']);
         }
 
         // A copy is a clone of the original and shares its borg ID; give it
@@ -2405,6 +2460,11 @@ foreach ($serverJobs as $sj) {
         } else {
             $errorOutput = 'Failed to execute borg command';
         }
+
+        // The next check starts after what this job wrote.
+        if (in_array($sj['task_type'], ['prune', 'compact', 'repo_repair', 'archive_delete', 'archive_lock'], true)) {
+            $lockService->afterServerWrite((int) $sj['repository_id'], (int) $sj['id']);
+        }
     }
 
     $now = date('Y-m-d H:i:s');
@@ -2687,7 +2747,8 @@ foreach ($serverJobs as $sj) {
     // Auto-queue S3 sync after successful prune (skip for remote SSH — already offsite).
     // A repo can replicate to several S3 destinations (#263): queue one sync
     // job per enabled destination config.
-    if ($result === 'completed' && $sj['task_type'] === 'prune' && !empty($sj['repository_id']) && !$isRemoteSsh) {
+    if ($result === 'completed' && $sj['task_type'] === 'prune' && !empty($sj['repository_id']) && !$isRemoteSsh
+        && \BBS\Services\RepositoryLockService::refusalFor((int) $sj['repository_id']) === null) {
         $repoS3Configs = $db->fetchAll(
             "SELECT rsc.plugin_config_id, pc.name AS config_name
              FROM repository_s3_configs rsc
@@ -2770,7 +2831,7 @@ foreach ($zeroRepos as $zr) {
 // on it.
 $undetached = ((int) date('i')) % 15 !== 0 ? [] : $db->fetchAll("
     SELECT r.id FROM repositories r
-    WHERE r.read_only = 1 AND r.copy_detached_at IS NULL
+    WHERE r.read_only = 1 AND r.copy_detached_at IS NULL AND r.locked_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM backup_jobs bj
                       WHERE bj.repository_id = r.id AND bj.status IN ('queued', 'sent', 'running'))
     LIMIT 5
@@ -3256,7 +3317,7 @@ if ($dayOfWeek === $compactDay && $hourOfDay >= $compactHour) {
     if (!$lastAutoCompactTime || strtotime($lastAutoCompactTime) < time() - (6 * 86400)) {
         // Get all repositories
         // Read-only copies (#523) are never written to, so never compacted
-        $repos = $db->fetchAll("SELECT r.id, r.name, r.agent_id FROM repositories r WHERE r.read_only = 0");
+        $repos = $db->fetchAll("SELECT r.id, r.name, r.agent_id FROM repositories r WHERE r.read_only = 0 AND r.locked_at IS NULL");
         $queued = 0;
 
         foreach ($repos as $repo) {

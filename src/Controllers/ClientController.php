@@ -993,6 +993,10 @@ class ClientController extends Controller
             $this->redirect("/clients/{$id}?tab=restore");
         }
 
+        if (($locked = \BBS\Services\RepositoryLockService::refusalFor((int) $archive['repository_id'])) !== null) {
+            $this->flash('danger', $locked);
+            $this->redirect("/clients/{$id}?tab=restore");
+        }
 
         // Resolve the expected file count up front so the queue's existing
         // files-based progress bar works for restores — the agent counts
@@ -1177,6 +1181,11 @@ class ClientController extends Controller
             $this->redirect("/clients/{$id}?tab=restore");
         }
 
+        if (($locked = \BBS\Services\RepositoryLockService::refusalFor((int) $archive['repository_id'])) !== null) {
+            $this->flash('danger', $locked);
+            $this->redirect("/clients/{$id}?tab=restore");
+        }
+
         // Check mysql_dump plugin is enabled
         $pluginManager = new \BBS\Services\PluginManager();
         $enabledPlugins = $pluginManager->getEnabledAgentPlugins($id);
@@ -1281,6 +1290,11 @@ class ClientController extends Controller
             $this->redirect("/clients/{$id}?tab=restore");
         }
 
+        if (($locked = \BBS\Services\RepositoryLockService::refusalFor((int) $archive['repository_id'])) !== null) {
+            $this->flash('danger', $locked);
+            $this->redirect("/clients/{$id}?tab=restore");
+        }
+
         $pluginManager = new \BBS\Services\PluginManager();
         $enabledPlugins = $pluginManager->getEnabledAgentPlugins($id);
         $pgEnabled = false;
@@ -1382,6 +1396,11 @@ class ClientController extends Controller
             $this->redirect("/clients/{$id}?tab=restore");
         }
 
+        if (($locked = \BBS\Services\RepositoryLockService::refusalFor((int) $archive['repository_id'])) !== null) {
+            $this->flash('danger', $locked);
+            $this->redirect("/clients/{$id}?tab=restore");
+        }
+
         $enabledPlugins = $pluginManager->getEnabledAgentPlugins($id);
         $mongoEnabled = false;
         foreach ($enabledPlugins as $p) {
@@ -1479,6 +1498,11 @@ class ClientController extends Controller
 
         if (!$archive || empty($archive['databases_backed_up'])) {
             $this->flash('danger', 'Archive not found or has no database backup info.');
+            $this->redirect("/clients/{$id}?tab=restore");
+        }
+
+        if (($locked = \BBS\Services\RepositoryLockService::refusalFor((int) $archive['repository_id'])) !== null) {
+            $this->flash('danger', $locked);
             $this->redirect("/clients/{$id}?tab=restore");
         }
 
@@ -1768,6 +1792,10 @@ class ClientController extends Controller
             WHERE r.agent_id = ? AND ar.locked = 1", [$id]);
         if ((int) ($lockedCount['cnt'] ?? 0) > 0) {
             $this->flash('danger', 'Cannot delete this client — it has locked archives. Unlock them first.');
+            $this->redirect("/clients/{$id}?tab=repos");
+        }
+        if (\BBS\Services\RepositoryLockService::clientHasLocked($id)) {
+            $this->flash('danger', 'Cannot delete this client — it has a locked repository. Unlock it first.');
             $this->redirect("/clients/{$id}?tab=repos");
         }
 

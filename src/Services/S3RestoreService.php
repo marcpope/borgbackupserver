@@ -145,6 +145,9 @@ class S3RestoreService
                 'message' => "Created repository \"{$copyName}\" as the target for a restore from the offsite copy",
             ]);
         } else {
+            if (($locked = RepositoryLockService::refusal($repo)) !== null) {
+                return $this->fail(409, $locked);
+            }
             $activeJob = $this->db->fetchOne(
                 "SELECT id, task_type FROM backup_jobs WHERE repository_id = ? AND status IN ('queued', 'sent', 'running')",
                 [$repoId]

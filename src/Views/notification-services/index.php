@@ -15,6 +15,7 @@ $eventGroups = [
         'agent_online' => 'Client Online',
     ],
     'Repositories' => [
+        'repo_locked' => 'Repository Locked',
         'repo_check_failed' => 'Check Failed',
         'repo_compact_done' => 'Compact Done',
     ],
@@ -44,6 +45,7 @@ $eventColors = [
     // Failure events - red
     'backup_failed' => 'danger',
     'restore_failed' => 'danger',
+    'repo_locked' => 'danger',
     'repo_check_failed' => 'danger',
     's3_sync_failed' => 'danger',
     // Warning events - orange/warning

@@ -474,6 +474,11 @@ class QueueController extends Controller
         // Re-running a job needs the permission the job itself needs
         $this->requirePermission(PermissionService::forTaskType((string) $job['task_type']), $job['agent_id']);
 
+        if (($locked = \BBS\Services\RepositoryLockService::refusalFor((int) $job['repository_id'])) !== null) {
+            $this->flash('danger', $locked);
+            $this->redirect('/queue');
+        }
+
         // Create a new queued job based on the failed one
         $newJobId = $this->db->insert('backup_jobs', [
             'agent_id' => $job['agent_id'],

@@ -256,6 +256,21 @@
 
             <?php $flash = $flash ?? $this->getFlash(); ?>
 
+            <?php
+            // Locked repositories this user can see: their backups are off
+            [$lockedWhere, $lockedParams] = $this->getAgentWhereClause('a');
+            $lockedRepos = \BBS\Core\Database::getInstance()->fetchAll(
+                "SELECT r.id, r.name, r.agent_id, a.name AS agent_name FROM repositories r
+                 JOIN agents a ON a.id = r.agent_id
+                 WHERE r.locked_at IS NOT NULL AND {$lockedWhere} ORDER BY r.locked_at DESC", $lockedParams
+            );
+            if ($lockedRepos): ?>
+            <div class="alert alert-danger rounded-0 border-0 mb-0 py-2 small" role="alert">
+                <i class="bi bi-lock-fill me-1"></i><?= count($lockedRepos) === 1 ? 'A repository is locked and is not being backed up:' : count($lockedRepos) . ' repositories are locked and are not being backed up:' ?>
+                <?php foreach (array_slice($lockedRepos, 0, 5) as $i => $lr): ?><?= $i ? ', ' : '' ?><a href="/clients/<?= $lr['agent_id'] ?>/repo/<?= $lr['id'] ?>" class="alert-link"><?= htmlspecialchars($lr['name']) ?></a> on <?= htmlspecialchars($lr['agent_name']) ?><?php endforeach; ?><?= count($lockedRepos) > 5 ? ' and more' : '' ?>.
+            </div>
+            <?php endif; ?>
+
             <!-- Page content -->
             <div class="page-canvas">
                 <?php require $viewPath . $template . '.php'; ?>

@@ -49,6 +49,7 @@ class PushService
         'backup_completed' => false,
         'agent_offline'    => true,
         'storage_low'      => true,
+        'repo_locked'      => true,
         'missed_schedule'  => false,
     ];
 
@@ -144,7 +145,8 @@ class PushService
         // The queue's job_id column carries the notification's reference id,
         // and what that means depends on the event: a backup plan for
         // backup_failed / backup_warning / missed_schedule, a day-threshold
-        // for certificate_expiring, nothing for the rest. Treating it as a
+        // for certificate_expiring, a repository for repo_locked, nothing
+        // for the rest. Treating it as a
         // job id for every event looked up unrelated jobs and could name the
         // wrong plan and link the wrong page.
         $planEvents = ['backup_failed', 'backup_warning', 'backup_completed', 'missed_schedule'];
@@ -257,6 +259,12 @@ class PushService
                             ? "Offline — no check-in for {$quietFor}"
                             : 'Offline — stopped checking in',
                         'deep_link' => $clientId > 0 ? "/clients/{$clientId}" : '/clients'];
+            case 'repo_locked':
+                // The reference id is the repository.
+                $repoName = $this->db->fetchOne("SELECT name FROM repositories WHERE id = ?", [$refId])['name'] ?? null;
+                return ['title' => $title ?? 'Repository Locked',
+                        'body' => ($repoName !== null ? "Repository {$repoName}" : 'A repository') . ' was locked. Backups to it have stopped.',
+                        'deep_link' => $clientId > 0 && $refId > 0 ? "/clients/{$clientId}/repo/{$refId}" : $deepLink];
             case 'storage_low':
                 // Name the location(s) over the threshold, from the same
                 // figures the scheduler alerted on. One location: it is the

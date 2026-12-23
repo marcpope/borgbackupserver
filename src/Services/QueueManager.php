@@ -23,15 +23,17 @@ class QueueManager
     /** Task types that never touch the repository's storage. */
     private const STORAGE_FREE_TASKS = ['update_borg', 'update_agent', 'plugin_test', 'plugin_post', 'list_dir', 'break_lock'];
 
-    /** Task types the scheduler runs on the server; agents never run or report them. */
     /**
-     * Why a job may not be queued on a repository, or null. A read-only
-     * copy restored from an offsite sync (#523) takes no writes. The queue
-     * refuses these again when it picks the job up; this answers the
-     * request straight away.
+     * Why a job may not be queued on a repository, or null. A locked
+     * repository takes no jobs at all, and a read-only copy restored from an
+     * offsite sync (#523) takes no writes. The queue refuses these again
+     * when it picks the job up; this answers the request straight away.
      */
-    public static function readOnlyRefusal(array $repo, string $taskType): ?string
+    public static function refusal(array $repo, string $taskType): ?string
     {
+        if (($locked = RepositoryLockService::refusal($repo)) !== null) {
+            return $locked;
+        }
         if (empty($repo['read_only']) || !in_array($taskType, self::WRITE_TASKS, true)) {
             return null;
         }
@@ -39,6 +41,7 @@ class QueueManager
             . \BBS\Core\JobType::label($taskType) . ' is not available on it.';
     }
 
+    /** Task types the scheduler runs on the server; agents never run or report them. */
     public const SERVER_SIDE_TYPES = ['prune', 'compact', 's3_sync', 's3_restore', 'repo_check', 'repo_repair', 'break_lock', 'catalog_sync', 'catalog_rebuild', 'catalog_rebuild_full', 'archive_delete', 'archive_lock'];
 
     private Database $db;
@@ -193,7 +196,7 @@ class QueueManager
                    bp.prune_minutes, bp.prune_hours, bp.prune_days,
                    bp.prune_weeks, bp.prune_months, bp.prune_years,
                    r.path as repo_path, r.encryption, r.passphrase_encrypted, r.name as repo_name,
-                   r.agent_id as repo_agent_id, r.storage_type, r.storage_location_id, r.remote_ssh_config_id, r.read_only as repo_read_only,
+                   r.agent_id as repo_agent_id, r.storage_type, r.storage_location_id, r.remote_ssh_config_id, r.read_only as repo_read_only, r.locked_at as repo_locked_at,
                    rsc.remote_host, rsc.remote_port, rsc.remote_user, rsc.remote_base_path,
                    rsc.ssh_private_key_encrypted as remote_ssh_key_encrypted,
                    rsc.borg_remote_path,
@@ -252,6 +255,16 @@ class QueueManager
         $storageActive = $storageCaps ? $this->storageActiveCounts() : [];
 
         foreach ($queuedJobs as $job) {
+            // Nothing runs on a locked repository, however it was queued.
+            if (!empty($job['repo_locked_at'])) {
+                $this->db->update('backup_jobs', [
+                    'status' => 'failed',
+                    'completed_at' => date('Y-m-d H:i:s'),
+                    'error_log' => "Repository \"{$job['repo_name']}\" is locked",
+                ], 'id = ? AND status = ?', [$job['id'], 'queued']);
+                continue;
+            }
+
             // A read-only copy (#523) shares its key with the original it was
             // cloned from, so nothing may write to it. The UI and API don't
             // offer these; this catches anything queued another way.

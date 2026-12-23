@@ -1,5 +1,7 @@
 <?php
 $sizeLabel = $totalSize > 0 ? \BBS\Services\ServerStats::formatBytes((int) $totalSize) : '0';
+$repoLocked = !empty($repo['locked_at']);
+$isRemoteRepo = ($repo['storage_type'] ?? 'local') === 'remote_ssh';
 ?>
 
 <!-- Breadcrumb -->
@@ -26,7 +28,12 @@ $sizeLabel = $totalSize > 0 ? \BBS\Services\ServerStats::formatBytes((int) $tota
                     <?php if (!empty($repo['read_only'])): ?>
                     <span class="badge text-bg-warning ms-1" style="font-size: 0.6em; vertical-align: middle;"><i class="bi bi-lock me-1"></i>Read-only copy</span>
                     <?php endif; ?>
+                    <?php if (!$repoLocked): ?>
                     <button type="button" class="btn btn-sm btn-link text-muted p-0 ms-2" id="renameToggle" title="Rename repository"><i class="bi bi-pencil"></i></button>
+                    <?php endif; ?>
+                    <?php endif; ?>
+                    <?php if ($repoLocked): ?>
+                    <span class="badge text-bg-danger ms-1" style="font-size: 0.6em; vertical-align: middle;"><i class="bi bi-lock-fill me-1"></i>Locked</span>
                     <?php endif; ?>
                 </h4>
                 <?php if (!empty($repo['read_only'])): ?>
@@ -103,10 +110,38 @@ $sizeLabel = $totalSize > 0 ? \BBS\Services\ServerStats::formatBytes((int) $tota
     </div>
 </div>
 
+<?php if ($repoLocked): ?>
+<div class="alert alert-danger mb-4">
+    <h5 class="alert-heading"><i class="bi bi-lock-fill me-1"></i>This repository is locked</h5>
+    <p class="mb-2"><?= htmlspecialchars($repo['lock_reason'] ?? '') ?> <span class="text-muted">(<?= \BBS\Core\TimeHelper::format($repo['locked_at'], 'M j, Y g:i A') ?>)</span></p>
+    <p class="mb-2">Its jobs were cancelled and its schedules are paused. Backups, restores, pruning and offsite sync stay off until an admin unlocks it.
+        <?php if ($isRemoteRepo): ?>The repository is on a remote SSH host, so the lock only stops BBS. It does not stop someone who has the SSH key for that host.<?php endif; ?></p>
+    <?php if ($canUndoDeletes): ?>
+    <p class="mb-2">The deleted data is still on disk. <strong>Undo</strong> takes the repository back to how it was before the client's deletes. Backups made after that point are lost; the files taken out are kept in a <code>.bbs-undo-*</code> folder inside the repository.</p>
+    <?php elseif (!empty($repo['undone_at'])): ?>
+    <p class="mb-2">The client's deletes were undone. Make sure the client is clean, then unlock the repository. A check runs after that.</p>
+    <?php endif; ?>
+    <?php if ($this->isAdmin()): ?>
+    <div class="d-flex flex-wrap gap-2 mt-3">
+        <?php if ($canUndoDeletes): ?>
+        <form method="POST" action="/repositories/<?= $repo['id'] ?>/undo-deletes" data-confirm="Take this repository back to before the client's deletes?&#10;&#10;Backups made after that point are lost. The repository stays locked." data-confirm-danger>
+            <input type="hidden" name="csrf_token" value="<?= $this->csrfToken() ?>">
+            <button type="submit" class="btn btn-sm btn-danger"><i class="bi bi-arrow-counterclockwise me-1"></i>Undo deletes</button>
+        </form>
+        <?php endif; ?>
+        <form method="POST" action="/repositories/<?= $repo['id'] ?>/unlock" data-confirm="Unlock this repository?&#10;&#10;<?= $canUndoDeletes ? "The client's deletes have not been undone. After unlocking, the next prune or compact makes them permanent." : 'Backups and scheduled jobs start again.' ?>"<?= $canUndoDeletes ? ' data-confirm-danger' : '' ?>>
+            <input type="hidden" name="csrf_token" value="<?= $this->csrfToken() ?>">
+            <button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-unlock me-1"></i>Unlock</button>
+        </form>
+    </div>
+    <?php endif; ?>
+</div>
+<?php endif; ?>
+
 <div class="row g-4">
     <!-- Repository Info & Recent Jobs (Left) -->
     <div class="col-lg-6">
-        <?php if (empty($repo['read_only']) && ($repo['storage_type'] ?? 'local') !== 'remote_ssh' && (!empty($s3SyncConfigs) || !empty($s3PluginConfigs))): ?>
+        <?php if (!$repoLocked && empty($repo['read_only']) && ($repo['storage_type'] ?? 'local') !== 'remote_ssh' && (!empty($s3SyncConfigs) || !empty($s3PluginConfigs))): ?>
         <div class="card border-0 shadow-sm mb-4">
             <div class="card-header fw-semibold">
                 <i class="bi bi-cloud <?= !empty($s3SyncConfigs) ? 'text-info' : 'text-muted' ?> me-1"></i> Offsite Copies
@@ -423,6 +458,9 @@ $sizeLabel = $totalSize > 0 ? \BBS\Services\ServerStats::formatBytes((int) $tota
                 <i class="bi bi-tools me-1"></i> Maintenance
             </div>
             <div class="card-body">
+                <?php if ($repoLocked): ?>
+                <p class="text-muted small mb-0">Nothing runs on this repository while it is locked.</p>
+                <?php else: ?>
                 <div class="d-flex flex-column gap-3">
                     <!-- Check -->
                     <div class="d-flex align-items-start gap-3 p-3 bg-body-secondary rounded">
@@ -526,7 +564,27 @@ $sizeLabel = $totalSize > 0 ? \BBS\Services\ServerStats::formatBytes((int) $tota
                             </form>
                         </div>
                     </div>
+
+                    <?php if ($this->isAdmin()): ?>
+                    <!-- Lock Repository -->
+                    <div class="d-flex align-items-start gap-3 p-3 bg-body-secondary rounded">
+                        <div class="text-danger" style="font-size: 1.5rem;">
+                            <i class="bi bi-lock-fill"></i>
+                        </div>
+                        <div class="flex-grow-1">
+                            <h6 class="mb-1">Lock Repository</h6>
+                            <p class="text-muted small mb-2">Stop everything on this repository: its jobs are cancelled, its schedules pause<?= $isRemoteRepo ? '' : ', and the client can no longer reach it' ?>. BBS does this by itself when a client deletes backup data.</p>
+                            <form method="POST" action="/repositories/<?= $repo['id'] ?>/lock" class="d-inline" data-confirm="Lock this repository?&#10;&#10;Running jobs on it are cancelled, and no backup, restore or maintenance runs until an admin unlocks it." data-confirm-danger>
+                                <input type="hidden" name="csrf_token" value="<?= $this->csrfToken() ?>">
+                                <button type="submit" class="btn btn-sm btn-outline-danger">
+                                    <i class="bi bi-lock-fill me-1"></i>Lock
+                                </button>
+                            </form>
+                        </div>
+                    </div>
+                    <?php endif; ?>
                 </div>
+                <?php endif; ?>
             </div>
         </div>
     </div>
@@ -610,7 +668,9 @@ foreach (array_reverse(array_slice($archives, 0, 365)) as $ar) {
                         <td><?= $origLabel ?></td>
                         <td><?= $dedupLabel ?></td>
                         <td class="text-end text-nowrap" onclick="event.stopPropagation()">
-                            <?php if (!empty($repo['read_only'])): ?>
+                            <?php if ($repoLocked): ?>
+                            <span class="text-muted small" title="The repository is locked">&mdash;</span>
+                            <?php elseif (!empty($repo['read_only'])): ?>
                             <span class="text-muted small" title="Read-only copy">&mdash;</span>
                             <?php elseif (!empty($ar['locked'])): ?>
                             <form method="POST" action="/clients/<?= $agentId ?>/repo/<?= $repo['id'] ?>/archive/<?= $ar['id'] ?>/lock" class="d-inline"

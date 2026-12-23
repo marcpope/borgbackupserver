@@ -422,11 +422,13 @@ class AdminApiController extends Controller
 
         // Include repos and plans
         $repos = $this->db->fetchAll(
-            "SELECT id, name, path, encryption, storage_type, size_bytes, archive_count, created_at, read_only
+            "SELECT id, name, path, encryption, storage_type, size_bytes, archive_count, created_at, read_only,
+                    locked_at, lock_reason
              FROM repositories WHERE agent_id = ? ORDER BY name", [$id]
         );
         foreach ($repos as &$rr) {
             $rr['read_only'] = (bool) $rr['read_only'];
+            $rr['locked'] = $rr['locked_at'] !== null;
         }
         unset($rr);
         $plans = $this->db->fetchAll(
@@ -583,6 +585,9 @@ class AdminApiController extends Controller
         if ((int) ($lockedCount['cnt'] ?? 0) > 0) {
             $this->json(['error' => 'Cannot delete — client has locked archives. Unlock them first.'], 409);
         }
+        if (\BBS\Services\RepositoryLockService::clientHasLocked($id)) {
+            $this->json(['error' => 'Cannot delete — client has a locked repository. Unlock it first.'], 409);
+        }
 
         // Deprovision SSH user
         if (!empty($agent['ssh_unix_user'])) {
@@ -643,7 +648,7 @@ class AdminApiController extends Controller
         // name when several are linked.
         $repos = $this->db->fetchAll(
             "SELECT r.id, r.name, r.path, r.encryption, r.storage_type, r.size_bytes, r.archive_count, r.created_at,
-                    r.read_only,
+                    r.read_only, r.locked_at, r.lock_reason,
                     COALESCE(rsc.enabled, 0) AS s3_sync_enabled,
                     rsc.last_sync_at AS s3_last_sync_at,
                     COALESCE(r.borg_version_last, a.borg_version) AS borg_version_last,
@@ -674,6 +679,7 @@ class AdminApiController extends Controller
         );
         foreach ($repos as &$r) {
             $r['read_only'] = (bool) $r['read_only'];
+            $r['locked'] = $r['locked_at'] !== null;
             $r['s3_sync_enabled'] = (bool) $r['s3_sync_enabled'];
             $r['s3_config_id'] = $r['s3_config_id'] !== null ? (int) $r['s3_config_id'] : null;
         }
@@ -1490,6 +1496,8 @@ class AdminApiController extends Controller
             $this->json(['error' => 'Repository not found'], 404);
         }
 
+        $this->refuseIfLocked($repoId);
+
         $newName = trim($input['name'] ?? '');
         if (empty($newName)) {
             $this->json(['error' => 'name is required'], 400);
@@ -1554,6 +1562,8 @@ class AdminApiController extends Controller
         if (!$repo) {
             $this->json(['error' => 'Repository not found'], 404);
         }
+
+        $this->refuseIfLocked($repoId);
 
         // Locked archives (legal hold, #314) block deletion — matches the web UI.
         $lockedCount = $this->db->fetchOne("SELECT COUNT(*) as cnt FROM archives WHERE repository_id = ? AND locked = 1", [$repoId]);
@@ -2068,6 +2078,8 @@ class AdminApiController extends Controller
         if (!$plan) {
             $this->json(['error' => 'Plan not found'], 404);
         }
+
+        $this->refuseIfLocked((int) $plan['repository_id']);
 
         // Check for existing active job on this plan
         $activeJob = $this->db->fetchOne(
@@ -3695,7 +3707,7 @@ class AdminApiController extends Controller
         $rows = $this->db->fetchAll(
             "SELECT r.id, r.agent_id, a.name AS agent_name,
                     r.name, r.path, r.encryption, r.storage_type,
-                    r.size_bytes, r.archive_count, r.created_at, r.read_only,
+                    r.size_bytes, r.archive_count, r.created_at, r.read_only, r.locked_at, r.lock_reason,
                     r.passphrase_encrypted,
                     COALESCE(rsc.enabled, 0) AS s3_sync_enabled,
                     rsc.last_sync_at AS s3_last_sync_at,
@@ -3737,6 +3749,9 @@ class AdminApiController extends Controller
                 'archive_count'   => (int) $r['archive_count'],
                 'created_at'      => $r['created_at'],
                 'read_only'       => (bool) $r['read_only'],
+                'locked'          => $r['locked_at'] !== null,
+                'locked_at'       => $r['locked_at'],
+                'lock_reason'     => $r['lock_reason'],
                 's3_sync_enabled' => (bool) $r['s3_sync_enabled'],
                 's3_last_sync_at' => $r['s3_last_sync_at'],
                 's3_config_id'    => $r['s3_config_id'] !== null ? (int) $r['s3_config_id'] : null,
@@ -4678,6 +4693,8 @@ class AdminApiController extends Controller
             $this->json(['error' => 'You do not have permission to retry jobs on this client'], 403);
         }
 
+        $this->refuseIfLocked((int) $job['repository_id']);
+
         $newJobId = $this->db->insert('backup_jobs', [
             'agent_id' => $job['agent_id'],
             'backup_plan_id' => $job['backup_plan_id'],
@@ -4878,6 +4895,8 @@ class AdminApiController extends Controller
         if (!$archive) {
             $this->json(['error' => 'Archive not found'], 404);
         }
+
+        $this->refuseIfLocked((int) $archive['repository_id']);
 
         // Resolve expected file count for the queue's progress bar (same
         // logic as the web restore — see ClientController::restoreSubmit).
@@ -5277,6 +5296,8 @@ class AdminApiController extends Controller
             $this->json(['error' => 'That restore point contains no database dumps'], 409);
         }
 
+        $this->refuseIfLocked((int) $archive['repository_id']);
+
         // Same shape the web builds, including the rename target sanitising.
         try {
             $restoreDatabases = \BBS\Services\ArchiveDatabaseService::restoreSelection(
@@ -5617,6 +5638,67 @@ class AdminApiController extends Controller
     }
 
     /**
+     * POST /api/v1/clients/{id}/repositories/{repoId}/lock
+     * Body: {"reason": "..."} — optional.
+     *
+     * A locked repository takes no jobs, and its folder is closed to clients.
+     */
+    public function lockRepository(int $id, int $repoId): void
+    {
+        $ctx = $this->requireApiAdmin();
+        $this->repositoryForLocking($id, $repoId);
+        $reason = mb_substr(trim((string) ($this->getJsonInput()['reason'] ?? '')), 0, 500);
+        if (!(new \BBS\Services\RepositoryLockService())->lock($repoId, $reason ?: 'Locked by an admin.', (int) $ctx['id'])) {
+            $this->json(['error' => 'This repository is already locked', 'reason' => 'repository_locked'], 409);
+        }
+        $this->json(['status' => 'ok', 'locked' => true]);
+    }
+
+    /** POST /api/v1/clients/{id}/repositories/{repoId}/unlock */
+    public function unlockRepository(int $id, int $repoId): void
+    {
+        $this->requireApiAdmin();
+        $this->repositoryForLocking($id, $repoId);
+        $result = (new \BBS\Services\RepositoryLockService())->unlock($repoId);
+        if (!$result['ok']) {
+            $this->json(['error' => $result['message']], 409);
+        }
+        $this->json(['status' => 'ok', 'locked' => false, 'message' => $result['message']]);
+    }
+
+    /**
+     * POST /api/v1/clients/{id}/repositories/{repoId}/undo-deletes
+     *
+     * Takes a locked repository back to before the client's deletes. It
+     * stays locked.
+     */
+    public function undoRepositoryDeletes(int $id, int $repoId): void
+    {
+        $this->requireApiAdmin();
+        $this->repositoryForLocking($id, $repoId);
+        $result = (new \BBS\Services\RepositoryLockService())->undo($repoId);
+        if (!$result['ok']) {
+            $this->json(['error' => $result['message']], 409);
+        }
+        $this->json(['status' => 'ok', 'locked' => true, 'message' => $result['message']]);
+    }
+
+    private function repositoryForLocking(int $id, int $repoId): void
+    {
+        if (!$this->db->fetchOne("SELECT id FROM repositories WHERE id = ? AND agent_id = ?", [$repoId, $id])) {
+            $this->json(['error' => 'Repository not found'], 404);
+        }
+    }
+
+    /** Answer 409 when a repository is locked. */
+    private function refuseIfLocked(int $repoId): void
+    {
+        if (($refusal = \BBS\Services\RepositoryLockService::refusalFor($repoId)) !== null) {
+            $this->json(['error' => $refusal, 'reason' => 'repository_locked'], 409);
+        }
+    }
+
+    /**
      * Shared by the maintenance routes: same actions, permission and
      * duplicate-suppression as the web page.
      */
@@ -5665,7 +5747,8 @@ class AdminApiController extends Controller
         if (!$repo) {
             $this->json(['error' => 'Repository not found'], 404);
         }
-        if (($refusal = \BBS\Services\QueueManager::readOnlyRefusal($repo, $taskType)) !== null) {
+        $this->refuseIfLocked($repoId);
+        if (($refusal = \BBS\Services\QueueManager::refusal($repo, $taskType)) !== null) {
             $this->json(['error' => $refusal, 'reason' => 'read_only'], 409);
         }
 
@@ -5732,7 +5815,8 @@ class AdminApiController extends Controller
         if (!$archive) {
             $this->json(['error' => 'Archive not found'], 404);
         }
-        if (($refusal = \BBS\Services\QueueManager::readOnlyRefusal($archive, 'archive_delete')) !== null) {
+        $this->refuseIfLocked($repoId);
+        if (($refusal = \BBS\Services\QueueManager::refusal($archive, 'archive_delete')) !== null) {
             $this->json(['error' => $refusal, 'reason' => 'read_only'], 409);
         }
         if (!empty($archive['locked'])) {

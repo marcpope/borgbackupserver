@@ -316,6 +316,11 @@ class RepositoryController extends Controller
 
         $agentId = $repo['agent_id'];
 
+        if (($locked = \BBS\Services\RepositoryLockService::refusal($repo)) !== null) {
+            $this->flash('danger', $locked);
+            $this->redirect("/clients/{$agentId}/repo/{$id}");
+        }
+
         // Block if any archive in the repo is locked (legal hold, #314)
         $lockedCount = $this->db->fetchOne(
             "SELECT COUNT(*) as cnt FROM archives WHERE repository_id = ? AND locked = 1", [$id]
@@ -529,6 +534,11 @@ class RepositoryController extends Controller
 
         $agentId = $repo['agent_id'];
         $this->requirePermission(PermissionService::MANAGE_REPOS, $agentId);
+
+        if (($locked = \BBS\Services\RepositoryLockService::refusal($repo)) !== null) {
+            $this->flash('danger', $locked);
+            $this->redirect("/clients/{$agentId}/repo/{$id}");
+        }
 
         if (empty($newName)) {
             $this->flash('danger', 'Repository name cannot be empty.');
@@ -992,7 +1002,7 @@ class RepositoryController extends Controller
 
         $this->requirePermission(PermissionService::MANAGE_REPOS, $agentId);
 
-        if (($refusal = \BBS\Services\QueueManager::readOnlyRefusal($repo, 'archive_delete')) !== null) {
+        if (($refusal = \BBS\Services\QueueManager::refusal($repo, 'archive_delete')) !== null) {
             $this->flash('danger', $refusal);
             $this->redirect("/clients/{$agentId}/repo/{$id}");
         }
@@ -1068,6 +1078,11 @@ class RepositoryController extends Controller
         // Require repo_maintenance permission
         $this->requirePermission(PermissionService::REPO_MAINTENANCE, $repo['agent_id']);
 
+        if (($locked = \BBS\Services\RepositoryLockService::refusal($repo)) !== null) {
+            $this->flash('danger', $locked);
+            $this->redirect("/clients/{$repo['agent_id']}/repo/{$id}");
+        }
+
         // Compact and repair write to the repository; a read-only copy (#523)
         // must not be written to. Check, catalog work and break lock are fine.
         if (!empty($repo['read_only']) && in_array($action, ['compact', 'repair'], true)) {
@@ -1125,6 +1140,46 @@ class RepositoryController extends Controller
 
         $this->flash('success', "{$actionLabel} job queued for repository \"{$repo['name']}\".");
         $this->redirect("/clients/{$repo['agent_id']}?tab=repos");
+    }
+
+    /** Lock a repository: nothing touches it until an admin unlocks it. */
+    public function lock(int $id): void
+    {
+        $repo = $this->repositoryForLocking($id);
+        $by = $this->currentUser()['username'] ?? 'an admin';
+        $locked = (new \BBS\Services\RepositoryLockService())->lock($id, "Locked by {$by}.", (int) $_SESSION['user_id']);
+        $this->flash($locked ? 'success' : 'warning', $locked ? "Repository \"{$repo['name']}\" locked." : 'This repository is already locked.');
+        $this->redirect("/clients/{$repo['agent_id']}/repo/{$id}");
+    }
+
+    public function unlock(int $id): void
+    {
+        $repo = $this->repositoryForLocking($id);
+        $result = (new \BBS\Services\RepositoryLockService())->unlock($id);
+        $this->flash($result['ok'] ? 'success' : 'danger', $result['message']);
+        $this->redirect("/clients/{$repo['agent_id']}/repo/{$id}");
+    }
+
+    /** Take a locked repository back to before the client's deletes. */
+    public function undoDeletes(int $id): void
+    {
+        $repo = $this->repositoryForLocking($id);
+        $result = (new \BBS\Services\RepositoryLockService())->undo($id);
+        $this->flash($result['ok'] ? 'success' : 'danger', $result['message']);
+        $this->redirect("/clients/{$repo['agent_id']}/repo/{$id}");
+    }
+
+    private function repositoryForLocking(int $id): array
+    {
+        $this->requireAdmin();
+        $this->verifyCsrf();
+
+        $repo = $this->db->fetchOne("SELECT id, agent_id, name FROM repositories WHERE id = ?", [$id]);
+        if (!$repo) {
+            $this->flash('danger', 'Repository not found.');
+            $this->redirect('/clients');
+        }
+        return $repo;
     }
 
     /**
@@ -1274,6 +1329,7 @@ class RepositoryController extends Controller
         $this->view('repositories/detail', [
             'pageTitle' => $repo['name'],
             'repo' => $repo,
+            'canUndoDeletes' => (new \BBS\Services\RepositoryLockService())->canUndo($repo),
             'repoPassphrase' => $repoPassphrase,
             'storageLocationLabel' => $storageLocationLabel,
             'agentId' => $agentId,

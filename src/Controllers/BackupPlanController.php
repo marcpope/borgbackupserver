@@ -282,6 +282,11 @@ class BackupPlanController extends Controller
         // Require trigger_backup permission
         $this->requirePermission(PermissionService::TRIGGER_BACKUP, $plan['agent_id']);
 
+        if (($locked = \BBS\Services\RepositoryLockService::refusalFor((int) $plan['repository_id'])) !== null) {
+            $this->flash('danger', $locked);
+            $this->redirect("/clients/{$plan['agent_id']}/repo/{$plan['repository_id']}");
+        }
+
         // Check if this plan already has an active job (no point running the same plan twice)
         $planBusy = $this->db->fetchOne("
             SELECT id FROM backup_jobs
@@ -330,6 +335,11 @@ class BackupPlanController extends Controller
         }
 
         $this->requirePermission(PermissionService::TRIGGER_BACKUP, $plan['agent_id']);
+
+        if (($locked = \BBS\Services\RepositoryLockService::refusalFor((int) $plan['repository_id'])) !== null) {
+            $this->flash('danger', $locked);
+            $this->redirect("/clients/{$plan['agent_id']}/repo/{$plan['repository_id']}");
+        }
 
         $planBusy = $this->db->fetchOne("
             SELECT id FROM backup_jobs

@@ -57,10 +57,11 @@ class SchedulerService
         $notificationService = new NotificationService();
 
         $dueSchedules = $this->db->fetchAll("
-            SELECT s.*, bp.agent_id, bp.repository_id, bp.name as plan_name
+            SELECT s.*, bp.agent_id, bp.repository_id, bp.name as plan_name, r.locked_at as repo_locked_at
             FROM schedules s
             JOIN backup_plans bp ON bp.id = s.backup_plan_id
             JOIN agents a ON a.id = bp.agent_id
+            LEFT JOIN repositories r ON r.id = bp.repository_id
             WHERE s.enabled = 1
               AND s.next_run IS NOT NULL
               AND s.next_run <= ?
@@ -79,8 +80,9 @@ class SchedulerService
                   AND status IN ('queued', 'sent', 'running')
             ", [$schedule['backup_plan_id']]);
 
-            if ($existing) {
-                // Skip — already has a job in progress for this plan.
+            if ($existing || !empty($schedule['repo_locked_at'])) {
+                // Skip — already has a job in progress for this plan, or the
+                // repository is locked and its schedules are paused.
                 // Still advance next_run so the dashboard doesn't show "Overdue"
                 $nextRun = $this->calculateNextRun($schedule);
                 $this->db->update('schedules', [
@@ -132,10 +134,12 @@ class SchedulerService
             FROM schedules s
             JOIN backup_plans bp ON bp.id = s.backup_plan_id
             JOIN agents a ON a.id = bp.agent_id
+            JOIN repositories r ON r.id = bp.repository_id
             WHERE s.enabled = 1
               AND s.next_run IS NOT NULL
               AND s.next_run <= ?
               AND bp.enabled = 1
+              AND r.locked_at IS NULL
               AND a.status = 'offline'
               AND a.wol_enabled = 0
         ", [$now]);

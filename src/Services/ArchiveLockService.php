@@ -27,7 +27,7 @@ class ArchiveLockService
      * @param int       $archiveId Archive (recovery point)
      * @param bool|null $desired   true=lock, false=unlock, null=toggle
      * @return array{ok:bool,result:string,message:string,archive_name?:string,locked?:bool,code:int}
-     *         result ∈ locked|unlocked|already|queued|not_found|error
+     *         result ∈ locked|unlocked|already|queued|not_found|read_only|repository_locked|error
      */
     public function setLock(int $agentId, int $repoId, int $archiveId, ?bool $desired = null): array
     {
@@ -38,8 +38,8 @@ class ArchiveLockService
         if (!$repo) {
             return ['ok' => false, 'result' => 'not_found', 'message' => 'Repository not found', 'code' => 404];
         }
-        if (($refusal = QueueManager::readOnlyRefusal($repo, 'archive_lock')) !== null) {
-            return ['ok' => false, 'result' => 'read_only', 'message' => $refusal, 'code' => 409];
+        if (($refusal = QueueManager::refusal($repo, 'archive_lock')) !== null) {
+            return ['ok' => false, 'result' => !empty($repo['locked_at']) ? 'repository_locked' : 'read_only', 'message' => $refusal, 'code' => 409];
         }
 
         $archive = $this->db->fetchOne(
@@ -95,7 +95,15 @@ class ArchiveLockService
             $passphrase = Encryption::decrypt($repo['passphrase_encrypted']);
         }
 
+        // This writes outside the job queue, so it is announced to the check
+        // for deletes made by a client.
+        $lockService = new RepositoryLockService();
+        if (($lockedReason = $lockService->check($repoId)) !== null) {
+            return ['ok' => false, 'result' => 'repository_locked', 'message' => "The repository is locked. {$lockedReason}", 'code' => 409];
+        }
+        $lockService->beforeServerWrite($repoId);
         [$ok, $errOut] = $this->renameArchive($repo, $oldName, $newName, $passphrase);
+        $lockService->afterServerWrite($repoId);
 
         if (!$ok) {
             // A job grabbed the repo lock between the check and the rename —

@@ -8,6 +8,10 @@
 #   bbs-ssh-helper create-repo-dir <repo_dir>
 #   bbs-ssh-helper borg-init <repo_path> <encryption> [passphrase]
 #   bbs-ssh-helper borg-passphrase <username> <repo_path>   (old/new on stdin)
+#   bbs-ssh-helper repo-scan <repo_dir> [checked_segment] [server-wrote]
+#   bbs-ssh-helper repo-lock <repo_dir>
+#   bbs-ssh-helper repo-unlock <repo_dir>
+#   bbs-ssh-helper repo-undo <repo_dir> <segment> [restore-key]   (key on stdin)
 #   bbs-ssh-helper delete-user <username>
 #   bbs-ssh-helper cert-status [domain]
 #   bbs-ssh-helper cert-renew [domain] [--force]
@@ -138,6 +142,295 @@ write_client_ssh_access() {
     chown "$USERNAME":www-data "$CATALOG_DIR"
     chmod 2770 "$CATALOG_DIR"
 }
+
+# Locking a repository and checking what clients did to it (repo-scan,
+# repo-lock, repo-unlock, repo-undo). Reads borg's segment files directly, so
+# it needs no passphrase. Stdin is left alone for repo-undo.
+repo_guard() {
+    python3 -I /dev/fd/3 "$@" 3<<'PY'
+import configparser, hashlib, io, json, os, pwd, re, shutil, stat, struct, sys, time, zlib
+
+MARKER = '.bbs-locked'
+PUT, DELETE, PUT2 = 0, 1, 3
+COMMIT = struct.pack('<IIB', zlib.crc32(struct.pack('<IB', 9, 2)), 9, 2)
+MANIFEST = bytes(32)
+
+
+def fail(msg):
+    print(json.dumps({'ok': False, 'error': msg}))
+    sys.exit(1)
+
+
+def read(path, limit=None):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, 'rb') as f:
+        return f.read() if limit is None else f.read(limit)
+
+
+def segments(repo, after):
+    """(number, path) of every segment file above `after`, in order."""
+    data = os.path.join(repo, 'data')
+    found = []
+    for d in sorted((d for d in os.listdir(data) if d.isdigit()), key=int, reverse=True):
+        nums = [int(f) for f in os.listdir(os.path.join(data, d)) if f.isdigit()]
+        found += [(n, os.path.join(data, d, str(n))) for n in nums if n > after]
+        if nums and max(nums) <= after:
+            break
+    return sorted(found)
+
+
+def is_commit(path):
+    """Does this segment end a transaction?"""
+    with open(path, 'rb') as f:
+        if f.seek(0, os.SEEK_END) < 9:
+            return False
+        f.seek(-9, os.SEEK_END)
+        return f.read(9) == COMMIT
+
+
+def entries(path):
+    with open(path, 'rb') as f:
+        end = os.fstat(f.fileno()).st_size
+        if f.read(8) != b'BORG_SEG':
+            return
+        pos = 8
+        while pos + 9 <= end:
+            f.seek(pos)
+            head = f.read(41)
+            crc, size, tag = struct.unpack('<IIB', head[:9])
+            if size < 9 or pos + size > end:
+                return
+            if tag in (PUT, DELETE, PUT2) and len(head) == 41:
+                yield tag, head[9:]
+            pos += size
+
+
+def listed(repo):
+    """Commits made through `borg serve --append-only`, by segment: time."""
+    try:
+        text = read(os.path.join(repo, 'transactions')).decode('utf-8', 'replace')
+    except FileNotFoundError:
+        return {}
+    return {int(n): t for n, t in re.findall(r'^transaction (\d+), UTC time (\S+)', text, re.M)}
+
+
+def config(repo):
+    c = configparser.ConfigParser(interpolation=None)
+    c.read_string(read(os.path.join(repo, 'config'), 1 << 20).decode('utf-8'))
+    return c
+
+
+def is_busy(repo):
+    return os.path.exists(os.path.join(repo, 'lock.exclusive'))
+
+
+def scan(repo, baseline, server_wrote):
+    cfg = config(repo)
+    key = cfg.get('repository', 'key', fallback='').strip()
+    out = {
+        'ok': True, 'locked': os.path.lexists(os.path.join(repo, MARKER)),
+        'key': key, 'key_hash': hashlib.sha256(key.encode()).hexdigest() if key else '',
+        'repo_id': cfg.get('repository', 'id', fallback=''), 'reset': False, 'deleted': 0,
+    }
+    busy = is_busy(repo)
+    segs = segments(repo, -1 if baseline is None else baseline)
+    if baseline is not None and not segs:
+        newest = segments(repo, baseline - 1)
+        if not newest:
+            # The checked segment itself is gone: another repository was put here.
+            out['reset'] = True
+            baseline = None
+            segs = segments(repo, -1)
+    if baseline is None:
+        last = next((n for n, p in reversed(segs) if is_commit(p)), None)
+        out.update(busy=busy or is_busy(repo), last_commit=last)
+        return out
+
+    transactions = listed(repo)
+    if server_wrote and cfg.getboolean('repository', 'append_only', fallback=False):
+        transactions = {}   # borg lists the server's own commits too
+
+    # Split the new segments into commits.
+    commits, current = [], []
+    for n, p in segs:
+        current.append(p)
+        if is_commit(p):
+            commits.append((n, current))
+            current = []
+
+    last = commits[-1][0] if commits else baseline
+    # BBS's own commits (a prune, a compact) are not in the list borg keeps
+    # for append-only clients. Any other commit is treated as a client's.
+    client = [(n, paths) for n, paths in commits if not server_wrote or n in transactions]
+    wanted = {i for n, paths in client for p in paths for tag, i in entries(p) if tag == DELETE and i != MANIFEST}
+    if wanted:
+        # Deleting what was written since the last check is normal: borg
+        # clears up its own checkpoints that way.
+        own, previous = set(), baseline
+        position = {n: k for k, (n, _) in enumerate(commits)}
+        for n, paths in client:
+            bad = 0
+            for p in paths:
+                for tag, i in entries(p):
+                    if i not in wanted:
+                        continue
+                    if tag == DELETE:
+                        bad += i not in own
+                    else:
+                        own.add(i)
+            if bad and not out['deleted']:
+                k = position[n]
+                out['transaction'] = n
+                out['time'] = transactions.get(n)
+                out['undo_to'] = commits[k - 1][0] if k else baseline
+                # Once the server has written on top, the old data may be gone.
+                if server_wrote and any(m not in transactions for m, _ in commits[k + 1:]):
+                    out['undo_to'] = None
+            out['deleted'] += bad
+    out.update(busy=busy or is_busy(repo), last_commit=last)
+    return out
+
+
+def lock(repo):
+    marker = os.path.join(repo, MARKER)
+    st = os.lstat(repo)
+    try:
+        fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, 'w') as f:
+            json.dump({'uid': st.st_uid, 'gid': st.st_gid, 'mode': stat.S_IMODE(st.st_mode)}, f)
+    except FileExistsError:
+        pass
+    # Root only. Clients come in as their own Unix user, and an open borg
+    # session looks its files up by path, so both stop here. Network storage
+    # may refuse the change; then only BBS itself keeps away.
+    try:
+        os.chown(repo, 0, 0)
+        os.chmod(repo, 0o700)
+    except OSError:
+        pass
+    st = os.lstat(repo)
+    return {'ok': True, 'enforced': st.st_uid == 0 and stat.S_IMODE(st.st_mode) == 0o700}
+
+
+def unlock(repo):
+    marker = os.path.join(repo, MARKER)
+    try:
+        was = json.loads(read(marker, 4096))
+    except FileNotFoundError:
+        return {'ok': True}
+    try:
+        os.chown(repo, int(was['uid']), int(was['gid']))
+        os.chmod(repo, int(was['mode']) & 0o7777)
+    except OSError:
+        st = os.lstat(repo)
+        if st.st_uid != was['uid'] or st.st_gid != was['gid']:
+            fail('could not give the repository folder back to its owner')
+    os.unlink(marker)
+    return {'ok': True}
+
+
+def replace(path, content):
+    st = os.lstat(path)
+    tmp = path + '.bbs-tmp'
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'wb') as f:
+        f.write(content)
+        f.flush()
+        os.fsync(f.fileno())
+        try:
+            os.fchown(f.fileno(), st.st_uid, st.st_gid)
+        except OSError:
+            pass
+        os.fchmod(f.fileno(), stat.S_IMODE(st.st_mode))
+    os.rename(tmp, path)
+
+
+def undo(repo, segment, restore_key):
+    try:
+        was = json.loads(read(os.path.join(repo, MARKER), 4096))
+    except FileNotFoundError:
+        fail('the repository must be locked first')
+    if is_busy(repo):
+        # Nothing can be using it: the folder is closed to everyone but root.
+        shutil.rmtree(os.path.join(repo, 'lock.exclusive'))
+    moved = 0
+    if segment is not None:
+        keep = [p for n, p in segments(repo, segment - 1) if n == segment]
+        if not keep or not is_commit(keep[0]):
+            fail('segment %d is not the end of a transaction' % segment)
+        attic = os.path.join(repo, '.bbs-undo-' + time.strftime('%Y%m%d-%H%M%S'))
+        os.mkdir(attic, 0o700)
+        # The index goes first: without it borg reads the segments again, so
+        # an interrupted undo never pairs an index with missing data.
+        for name in os.listdir(repo):
+            if re.match(r'(index|hints|integrity)\.', name):
+                os.rename(os.path.join(repo, name), os.path.join(attic, name))
+        for n, p in reversed(segments(repo, segment)):
+            os.rename(p, os.path.join(attic, str(n)))
+            moved += 1
+        tx = os.path.join(repo, 'transactions')
+        if os.path.exists(tx):
+            lines = read(tx).decode('utf-8', 'replace').splitlines(True)
+            shutil.copy2(tx, attic, follow_symlinks=False)
+            replace(tx, ''.join(
+                l for l in lines
+                if not (m := re.match(r'transaction (\d+),', l)) or int(m.group(1)) <= segment
+            ).encode())
+    cfg = config(repo)
+    if restore_key:
+        key = sys.stdin.read().strip()
+        if not key:
+            fail('no key given')
+        cfg.set('repository', 'key', '\n'.join(l.strip() for l in key.splitlines()))
+        text = io.StringIO()
+        cfg.write(text)
+        replace(os.path.join(repo, 'config'), text.getvalue().encode())
+    # borg remembers the newest state it saw of each repository and refuses an
+    # older one, so the server's own notes on this one have to go.
+    repo_id = cfg.get('repository', 'id', fallback='')
+    try:
+        user = pwd.getpwuid(was['uid']).pw_name
+    except KeyError:
+        user = ''
+    if re.fullmatch(r'[0-9a-f]{64}', repo_id) and re.fullmatch(r'bbs-[a-z0-9_-]+', user):
+        for sub in ('.config/borg/security', '.cache/borg'):
+            shutil.rmtree(os.path.join('/var/bbs/cache', user, sub, repo_id), ignore_errors=True)
+    return {'ok': True, 'moved': moved, 'repo_id': repo_id}
+
+
+action, repo, args = sys.argv[1], sys.argv[2], sys.argv[3:]
+if os.path.islink(repo) or not os.path.isdir(repo):
+    fail('not a directory: ' + repo)
+if not os.path.isfile(os.path.join(repo, 'config')) or not os.path.isdir(os.path.join(repo, 'data')):
+    fail('not a borg repository: ' + repo)
+try:
+    if action == 'repo-scan':
+        result = scan(repo, int(args[0]) if args and args[0] not in ('', '-') else None, 'server-wrote' in args[1:])
+    elif action == 'repo-lock':
+        result = lock(repo)
+    elif action == 'repo-unlock':
+        result = unlock(repo)
+    else:
+        result = undo(repo, None if args[0] == '-' else int(args[0]), 'restore-key' in args[1:])
+except (OSError, ValueError, configparser.Error) as e:
+    fail('%s: %s' % (type(e).__name__, e))
+print(json.dumps(result))
+PY
+}
+
+# Nothing else touches a locked repository. As root this script would walk
+# straight past the closed folder, so it checks the marker itself.
+case "$ACTION" in
+    repo-scan|repo-lock|repo-unlock|repo-undo|get-size) ;;
+    *)
+        for ARG in "${@:2}"; do
+            if [[ "$ARG" == /* ]] && [ -e "${ARG%%::*}/.bbs-locked" ]; then
+                echo "Error: this repository is locked"
+                exit 1
+            fi
+        done
+        ;;
+esac
 
 case "$ACTION" in
     create-user)
@@ -852,6 +1145,22 @@ case "$ACTION" in
         echo "OK"
         ;;
 
+    repo-scan|repo-lock|repo-unlock|repo-undo)
+        # Check a repository for deletes made by a client, lock it, unlock it,
+        # or take it back to an earlier transaction. Prints JSON.
+        REPO_DIR="${2:-}"
+        if [ -z "$REPO_DIR" ] || { [ "$ACTION" = "repo-undo" ] && [ -z "${3:-}" ]; }; then
+            echo "Usage: bbs-ssh-helper $ACTION <repo_dir> [...]"
+            exit 1
+        fi
+        if [ -L "$REPO_DIR" ] || ! is_allowed_path "$REPO_DIR"; then
+            echo "Error: repo dir must be under /var/bbs/ or a registered storage location"
+            exit 1
+        fi
+        repo_guard "$ACTION" "$(readlink -m "$REPO_DIR")" "${@:3}"
+        exit $?
+        ;;
+
     delete-user)
         USERNAME="${2:-}"
 
@@ -1213,6 +1522,7 @@ KEY
             "RCLONE_CONFIG_S3_REGION=${S3_REGION}" \
             rclone sync "$LOCAL_PATH" "$REMOTE" \
             --transfers 4 --checkers 8 \
+            --exclude '/.bbs-*' --exclude '/.bbs-*/**' \
             -v --stats-one-line --stats 5s \
             --s3-no-check-bucket \
             --contimeout 30s --timeout 5m --retries 2 --low-level-retries 5 \
@@ -1320,6 +1630,10 @@ KEY
 
         if [ "$DIRECTION" = "push" ]; then SRC="$LOCAL_PATH"; DST="$REMOTE"; else SRC="$REMOTE"; DST="$LOCAL_PATH"; fi
 
+        # What repo-undo sets aside is root's and stays on this server.
+        EXCLUDES=()
+        [ "$DIRECTION" = "push" ] && EXCLUDES=(--exclude '/.bbs-*' --exclude '/.bbs-*/**')
+
         # Timeouts: see rclone-sync (#438).
         #
         # rclone runs in the background so a cancel reaches it (#577): the
@@ -1335,6 +1649,7 @@ KEY
             "${DEST_ENV[@]}" \
             rclone sync "$SRC" "$DST" \
             --transfers 4 --checkers 8 \
+            "${EXCLUDES[@]}" \
             -v --stats-one-line --stats 5s \
             --contimeout 30s --timeout 5m --retries 2 --low-level-retries 5 \
             "${EXTRA_ARGS[@]}" 2>&1 &

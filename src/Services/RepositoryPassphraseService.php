@@ -39,6 +39,10 @@ class RepositoryPassphraseService
      */
     public function blockedReason(array $repo): ?string
     {
+        if (($locked = RepositoryLockService::refusal($repo)) !== null) {
+            return $locked;
+        }
+
         $encryption = (string) ($repo['encryption'] ?? '');
         if ($encryption === '' || $encryption === 'none') {
             return 'This repository is not encrypted, so it has no passphrase to change.';
@@ -102,11 +106,19 @@ class RepositoryPassphraseService
             ];
         }
 
+        // The check for deletes made by a client also watches the key.
+        $lockService = new RepositoryLockService();
+        if (($lockedReason = $lockService->check((int) $repo['id'])) !== null) {
+            return ['success' => false, 'message' => "The repository is locked. {$lockedReason}", 'output' => '', 'orphaned' => false];
+        }
+        $lockService->beforeServerWrite((int) $repo['id']);
+
         $result = ($repo['storage_type'] ?? 'local') === 'remote_ssh'
             ? $this->changeRemote($repo, $current, $newPassphrase)
             : $this->changeLocal($repo, $current, $newPassphrase);
 
         if (!$result['success']) {
+            $lockService->afterServerWrite((int) $repo['id']);
             return [
                 'success' => false,
                 'orphaned' => false,
@@ -136,6 +148,8 @@ class RepositoryPassphraseService
                     . 'Record this passphrase now — it is the only way to open the repository: ' . $newPassphrase,
             ];
         }
+
+        $lockService->afterServerWrite((int) $repo['id'], null, true);
 
         $this->db->insert('server_log', [
             'agent_id' => $repo['agent_id'] ?? null,

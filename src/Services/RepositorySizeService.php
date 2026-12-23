@@ -109,6 +109,7 @@ class RepositorySizeService
         } else {
             $localPath = BorgCommandBuilder::getLocalRepoPath($repo);
             if (empty($localPath)) return null;
+            if (RepositoryLockService::refusalFor((int) ($repo['id'] ?? 0)) !== null) return null;
 
             if ($sshUnixUser === null) {
                 $db = Database::getInstance();

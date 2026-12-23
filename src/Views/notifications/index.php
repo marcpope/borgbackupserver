@@ -33,6 +33,7 @@
                     'backup_failed' => 'bi-x-circle-fill text-danger',
                     'agent_offline' => 'bi-wifi-off text-warning',
                     'storage_low' => 'bi-hdd text-warning',
+                    'repo_locked' => 'bi-lock-fill text-danger',
                     'missed_schedule' => 'bi-clock-history text-warning',
                 ];
                 $icon = $iconMap[$n['type']] ?? 'bi-bell text-secondary';

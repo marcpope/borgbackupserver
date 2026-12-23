@@ -1159,10 +1159,11 @@ $sizeDisplay = $totalSize > 0 ? \BBS\Services\ServerStats::formatBytes((int) $to
             foreach ($plans as $p) { if (($p['repository_id'] ?? 0) == $repo['id']) $repoPlanCount++; }
             $repoActiveJobs = 0;
             foreach ($recentJobs as $j) { if (($j['repository_id'] ?? 0) == $repo['id'] && in_array($j['status'], ['queued', 'sent', 'running'])) $repoActiveJobs++; }
-            $deleteBlocked = $repoPlanCount > 0 || $repoActiveJobs > 0;
-            $blockReason = $repoPlanCount > 0
+            $deleteBlocked = $repoPlanCount > 0 || $repoActiveJobs > 0 || !empty($repo['locked_at']);
+            $blockReason = !empty($repo['locked_at']) ? 'The repository is locked'
+                : ($repoPlanCount > 0
                 ? "Delete the {$repoPlanCount} backup plan(s) using this repo first"
-                : "Wait for {$repoActiveJobs} active job(s) to finish first";
+                : "Wait for {$repoActiveJobs} active job(s) to finish first");
         ?>
         <div class="col-md-6 col-lg-4">
             <div class="card border-0 shadow-sm h-100 repo-card position-relative" style="cursor: pointer; overflow: visible;" onclick="window.location='/clients/<?= $agent['id'] ?>/repo/<?= $repo['id'] ?>'">
@@ -1175,6 +1176,7 @@ $sizeDisplay = $totalSize > 0 ? \BBS\Services\ServerStats::formatBytes((int) $to
                         <li>
                             <button type="button" class="dropdown-item" onclick="openNotes('repo', <?= $repo['id'] ?>, <?= htmlspecialchars(json_encode($repo['name'])) ?>, this)" data-notes="<?= htmlspecialchars($repo['notes'] ?? '') ?>" data-notes-meta="<?= !empty($repo['notes_updated_at']) ? htmlspecialchars(\BBS\Core\TimeHelper::format($repo['notes_updated_at'], 'M j, g:i A') . (!empty($usersById[$repo['notes_updated_by']] ?? null) ? ' by ' . $usersById[$repo['notes_updated_by']] : '')) : '' ?>"><i class="bi bi-journal-text me-2"></i>Notes<?= !empty($repo['notes']) ? ' <i class="bi bi-circle-fill text-warning" style="font-size:.4rem;vertical-align:middle;"></i>' : '' ?></button>
                         </li>
+                        <?php if (empty($repo['locked_at'])): ?>
                         <li>
                             <form method="POST" action="/repositories/<?= $repo['id'] ?>/maintenance">
                                 <input type="hidden" name="csrf_token" value="<?= $this->csrfToken() ?>">
@@ -1205,6 +1207,7 @@ $sizeDisplay = $totalSize > 0 ? \BBS\Services\ServerStats::formatBytes((int) $to
                                 <button type="submit" class="dropdown-item"><i class="bi bi-unlock me-2 text-danger"></i>Break Lock</button>
                             </form>
                         </li>
+                        <?php endif; ?>
                         <li><hr class="dropdown-divider"></li>
                         <li>
                             <?php if ($deleteBlocked): ?>
@@ -1223,7 +1226,7 @@ $sizeDisplay = $totalSize > 0 ? \BBS\Services\ServerStats::formatBytes((int) $to
                             <span class="schedule-id"><?= $isRemoteRepo ? 'Remote' : 'Local' ?></span>
                         </div>
                         <div class="flex-grow-1 min-width-0">
-                            <h6 class="mb-1 fw-bold"><?= htmlspecialchars($repo['name']) ?><?php if (!empty($repo['read_only'])): ?> <span class="badge text-bg-warning ms-1" style="font-size:.65em;vertical-align:middle" title="Restored from an offsite sync: browse, restore and download only"><i class="bi bi-lock me-1"></i>Read-only copy</span><?php endif; ?><?php if (!empty($repo['notes'])): ?> <i class="bi bi-journal-text text-warning small" title="<?= htmlspecialchars(mb_substr($repo['notes'], 0, 200)) ?>"></i><?php endif; ?></h6>
+                            <h6 class="mb-1 fw-bold"><?= htmlspecialchars($repo['name']) ?><?php if (!empty($repo['locked_at'])): ?> <span class="badge text-bg-danger ms-1" style="font-size:.65em;vertical-align:middle" title="Nothing runs on it until an admin unlocks it"><i class="bi bi-lock-fill me-1"></i>Locked</span><?php endif; ?><?php if (!empty($repo['read_only'])): ?> <span class="badge text-bg-warning ms-1" style="font-size:.65em;vertical-align:middle" title="Restored from an offsite sync: browse, restore and download only"><i class="bi bi-lock me-1"></i>Read-only copy</span><?php endif; ?><?php if (!empty($repo['notes'])): ?> <i class="bi bi-journal-text text-warning small" title="<?= htmlspecialchars(mb_substr($repo['notes'], 0, 200)) ?>"></i><?php endif; ?></h6>
                             <div class="small text-muted">
                                 <i class="bi bi-hdd me-1"></i><?= $sizeLabel ?>
                             </div>

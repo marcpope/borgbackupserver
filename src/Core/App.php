@@ -140,6 +140,9 @@ class App
         $this->router->map('POST', '/repositories/[i:id]/maintenance', 'RepositoryController@maintenance');
         $this->router->map('POST', '/repositories/[i:id]/rename', 'RepositoryController@rename');
         $this->router->map('POST', '/repositories/[i:id]/passphrase', 'RepositoryController@changePassphrase');
+        $this->router->map('POST', '/repositories/[i:id]/lock', 'RepositoryController@lock');
+        $this->router->map('POST', '/repositories/[i:id]/unlock', 'RepositoryController@unlock');
+        $this->router->map('POST', '/repositories/[i:id]/undo-deletes', 'RepositoryController@undoDeletes');
         $this->router->map('GET', '/clients/[i:agentId]/repo/[i:id]', 'RepositoryController@detail');
         $this->router->map('GET', '/clients/[i:agentId]/repo/[i:id]/archive/[i:archiveId]', 'RepositoryController@archiveDetail');
         $this->router->map('GET', '/clients/[i:agentId]/repo/[i:id]/archive/[i:archiveId]/files', 'RepositoryController@archiveFiles');
@@ -396,6 +399,9 @@ class App
         $this->router->map('POST', '/api/v1/clients/[i:id]/download', 'Api\\AdminApiController@downloadArchive');
         $this->router->map('POST',   '/api/v1/clients/[i:id]/repositories/[i:repoId]/check', 'Api\\AdminApiController@checkRepository');
         $this->router->map('POST',   '/api/v1/clients/[i:id]/repositories/[i:repoId]/maintenance', 'Api\\AdminApiController@repositoryMaintenance');
+        $this->router->map('POST',   '/api/v1/clients/[i:id]/repositories/[i:repoId]/lock', 'Api\\AdminApiController@lockRepository');
+        $this->router->map('POST',   '/api/v1/clients/[i:id]/repositories/[i:repoId]/unlock', 'Api\\AdminApiController@unlockRepository');
+        $this->router->map('POST',   '/api/v1/clients/[i:id]/repositories/[i:repoId]/undo-deletes', 'Api\\AdminApiController@undoRepositoryDeletes');
         $this->router->map('POST',   '/api/v1/clients/[i:id]/repositories/[i:repoId]/catalog/sync', 'Api\\AdminApiController@syncRepositoryCatalog');
         $this->router->map('DELETE', '/api/v1/clients/[i:id]/repositories/[i:repoId]/archives/[i:archiveId]', 'Api\\AdminApiController@deleteArchive');
         // TLS certificate — status, renew, contact address.

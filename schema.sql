@@ -233,6 +233,21 @@ CREATE TABLE repositories (
     -- Copies restored from an offsite sync are read-only (#523)
     read_only TINYINT(1) NOT NULL DEFAULT 0,
     copy_detached_at DATETIME DEFAULT NULL,
+    -- A locked repository is left alone by everything, clients included
+    locked_at DATETIME DEFAULT NULL,
+    locked_by INT DEFAULT NULL,
+    lock_reason TEXT DEFAULT NULL,
+    -- How far clients' writes have been checked for deletes (borg segment
+    -- number), and where to go back to when one is found
+    checked_segment BIGINT DEFAULT NULL,
+    checked_at DATETIME DEFAULT NULL,
+    undo_segment BIGINT DEFAULT NULL,
+    undone_at DATETIME DEFAULT NULL,
+    -- The borg key as last checked: SHA-256 ('' for none) and an encrypted copy
+    key_hash CHAR(64) DEFAULT NULL,
+    key_backup TEXT DEFAULT NULL,
+    -- Set while this server's own writes are still to be told apart
+    server_write_at DATETIME DEFAULT NULL,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE,
     FOREIGN KEY (storage_location_id) REFERENCES storage_locations(id)
@@ -384,6 +399,7 @@ INSERT INTO settings (`key`, `value`) VALUES
     ('email_on_backup_failed', '1'),
     ('email_on_agent_offline', '1'),
     ('email_on_storage_low', '1'),
+    ('email_on_repo_locked', '1'),
     ('email_on_missed_schedule', '0'),
     ('force_2fa', '0'),
     ('target_borg_version', ''),
@@ -409,6 +425,7 @@ INSERT INTO settings (`key`, `value`) VALUES
     ('apprise_on_backup_failed', '1'),
     ('apprise_on_agent_offline', '1'),
     ('apprise_on_storage_low', '1'),
+    ('apprise_on_repo_locked', '1'),
     ('apprise_on_missed_schedule', '0'),
     ('self_backup_enabled', '1'),
     ('self_backup_retention', '7'),

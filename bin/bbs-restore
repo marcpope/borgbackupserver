@@ -216,6 +216,11 @@ else
         -e "DELETE FROM settings WHERE \`key\` IN ('push_install_id', 'push_server_id', 'push_serverkey', 'push_relay_fail_count', 'push_relay_cooldown_until'); DELETE FROM push_queue;" 2>/dev/null
     ok "Cleared push registration (this copy will register as a new server)"
 
+    # The repositories on disk have moved on since this backup, so checking
+    # them for deletes starts over from what is there now.
+    mysql -h "${DB_HOST:-localhost}" -u "$DB_USER" -p"$DB_PASS" "$DB_NAME" \
+        -e "UPDATE repositories SET checked_segment = NULL, checked_at = NULL, key_hash = NULL, key_backup = NULL, server_write_at = NULL" 2>/dev/null || true
+
     # Enable maintenance mode — prevents scheduler from queuing new jobs before repos are restored
     mysql -h "${DB_HOST:-localhost}" -u "$DB_USER" -p"$DB_PASS" "$DB_NAME" \
         -e "INSERT INTO settings (\`key\`, \`value\`) VALUES ('maintenance_mode', '1') ON DUPLICATE KEY UPDATE \`value\` = '1'" 2>/dev/null

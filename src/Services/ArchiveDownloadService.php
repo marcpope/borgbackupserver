@@ -58,6 +58,10 @@ class ArchiveDownloadService
         $id = (int) $agent['id'];
         $archive_id = (int) $archive['id'];
 
+        if (($locked = RepositoryLockService::refusalFor((int) $archive['repository_id'])) !== null) {
+            throw new \RuntimeException($locked);
+        }
+
         // Build environment — server-side execution uses local paths
         $repo = [
             'path' => $archive['repo_path'],
