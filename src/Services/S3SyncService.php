@@ -709,11 +709,15 @@ class S3SyncService
      * failed partway through a large repository kept all of it, the error
      * outgrew its column and the worker died before recording the failure.
      * Only the lines above INFO are kept, or the last few lines when there
-     * are none.
+     * are none. A storage server that answers with a web page (a proxy's 502)
+     * makes rclone print the page as a hex dump, which is dropped.
      */
     private function failureText(string $output, int $exitCode): string
     {
-        $lines = array_values(array_filter(array_map('rtrim', explode("\n", $output)), 'strlen'));
+        $lines = array_values(array_filter(
+            array_map('rtrim', explode("\n", $output)),
+            fn($l) => $l !== '' && !preg_match('/^\s*[0-9a-f]{8}\s+(?:[0-9a-f]{2}\s+){1,16}\|.*\|$/', $l)
+        ));
         if (!$lines) {
             return "rclone exited with code {$exitCode}";
         }
