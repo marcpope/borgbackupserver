@@ -628,7 +628,7 @@ case "$ACTION" in
             BORG_RELOCATED_REPO_ACCESS_IS_OK=yes \
             BORG_BASE_DIR="$BORG_DIR" \
             HOME="$BORG_DIR" \
-            borg export-tar --tar-filter=gzip -- "$ARCHIVE" - "$@" </dev/null 3<&- &
+            borg export-tar --tar-filter="gzip -1" -- "$ARCHIVE" - "$@" </dev/null 3<&- &
         BORG_PID=$!
 
         # sudo ignores a signal from its own process group, hence setsid

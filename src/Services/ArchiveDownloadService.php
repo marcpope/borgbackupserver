@@ -53,7 +53,7 @@ class ArchiveDownloadService
      * borg writes the .tar.gz to a spool file and this sends it on while it
      * grows. Piping borg straight to the browser would hold the repository
      * lock for as long as the download takes, and a backup gives up on that
-     * lock after 10 minutes.
+     * lock after 10 minutes. gzip runs at its fastest level for the same reason.
      *
      * @param array $agent   the client row
      * @param array $archive the archive row, joined with its repository
@@ -149,7 +149,7 @@ class ArchiveDownloadService
                 $cmd = array_merge(['sudo', '/usr/local/bin/bbs-ssh-helper', 'borg-export-tar', $sshUser, '-', $borgArchive], $paths);
                 $envStrings = null; // helper handles env; null inherits current env (for PATH)
             } else {
-                $cmd = ['borg', 'export-tar', '--tar-filter=gzip'];
+                $cmd = ['borg', 'export-tar', '--tar-filter=gzip -1'];
                 if ($isRemoteSsh && !empty($archive['remote_ssh_key_encrypted'])) {
                     // Remote SSH repos: run borg over SSH from BBS server
                     try {
