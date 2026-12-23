@@ -50,6 +50,10 @@ class SettingsApiController extends Controller
             'auto_compact_day' => 'int',
             'auto_compact_hour' => 'int',
             'auto_compact_timezone' => 'str',
+            'auto_check_frequency' => 'str',
+            'auto_check_day' => 'int',
+            'auto_check_hour' => 'int',
+            'auto_check_timezone' => 'str',
             'self_backup_enabled' => 'bool',
             'self_backup_catalogs' => 'bool',
             'self_backup_retention' => 'int',
@@ -86,6 +90,7 @@ class SettingsApiController extends Controller
             'email_on_repo_locked' => 'bool',
             'email_on_certificate_expiring' => 'bool',
             'email_on_missed_schedule' => 'bool',
+            'email_on_update_available' => 'bool',
         ],
         'auth' => [
             'oidc_enabled' => 'bool',
@@ -139,6 +144,9 @@ class SettingsApiController extends Controller
         'auto_update_agents' => '1',
         'auto_compact_day' => '6',
         'auto_compact_hour' => '2',
+        'auto_check_frequency' => 'off',
+        'auto_check_day' => '0',
+        'auto_check_hour' => '3',
         'self_backup_enabled' => '1',
         'self_backup_retention' => '7',
         'session_timeout_hours' => '8',
@@ -284,9 +292,15 @@ class SettingsApiController extends Controller
             $oldServerHost = $row['value'] ?? '';
         }
 
-        if (array_key_exists('auto_compact_timezone', $input)
-            && !in_array((string) $input['auto_compact_timezone'], timezone_identifiers_list(), true)) {
-            $this->json(['error' => 'auto_compact_timezone must be an IANA timezone name, e.g. Europe/Berlin'], 422);
+        foreach (['auto_compact_timezone', 'auto_check_timezone'] as $tzKey) {
+            if (array_key_exists($tzKey, $input)
+                && !in_array((string) $input[$tzKey], timezone_identifiers_list(), true)) {
+                $this->json(['error' => "{$tzKey} must be an IANA timezone name, e.g. Europe/Berlin"], 422);
+            }
+        }
+        if (array_key_exists('auto_check_frequency', $input)
+            && !in_array($input['auto_check_frequency'], \BBS\Services\MaintenanceSchedule::CHECK_FREQUENCIES, true)) {
+            $this->json(['error' => 'auto_check_frequency must be off, weekly or monthly'], 422);
         }
 
         foreach ($fields as $key => $type) {
@@ -411,6 +425,7 @@ class SettingsApiController extends Controller
         's3_sync_failed' => 'Offsite Sync Failed',
         's3_sync_done' => 'Offsite Sync Done',
         'missed_schedule' => 'Missed Schedule',
+        'update_available' => 'Update Available',
     ];
 
     /**

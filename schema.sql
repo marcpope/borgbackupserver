@@ -401,6 +401,7 @@ INSERT INTO settings (`key`, `value`) VALUES
     ('email_on_storage_low', '1'),
     ('email_on_repo_locked', '1'),
     ('email_on_missed_schedule', '0'),
+    ('email_on_update_available', '0'),
     ('force_2fa', '0'),
     ('target_borg_version', ''),
     ('last_borg_version_check', ''),

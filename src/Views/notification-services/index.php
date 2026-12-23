@@ -28,6 +28,9 @@ $eventGroups = [
     'Schedules' => [
         'missed_schedule' => 'Missed Schedule',
     ],
+    'Server' => [
+        'update_available' => 'Update Available',
+    ],
 ];
 // Flatten for easy lookup
 $eventTypes = [];
@@ -54,6 +57,7 @@ $eventColors = [
     'storage_low' => 'warning',
     'certificate_expiring' => 'warning',
     'missed_schedule' => 'warning',
+    'update_available' => 'warning',
 ];
 ?>
 

@@ -326,7 +326,7 @@ class PermissionService
         return $user && (bool) $user['all_clients'];
     }
 
-    private function isAdmin(int $userId): bool
+    public function isAdmin(int $userId): bool
     {
         $user = $this->db->fetchOne("SELECT role FROM users WHERE id = ?", [$userId]);
         return $user && $user['role'] === 'admin';

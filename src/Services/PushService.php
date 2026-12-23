@@ -51,6 +51,7 @@ class PushService
         'storage_low'      => true,
         'repo_locked'      => true,
         'missed_schedule'  => false,
+        'update_available' => false,
     ];
 
     private Database $db;
@@ -293,6 +294,10 @@ class PushService
                 return ['title' => 'SSL certificate needs attention',
                         'body' => 'The certificate is close to expiring and has not renewed.',
                         'deep_link' => '/settings?tab=ssl'];
+            case 'update_available':
+                return ['title' => 'BBS update available',
+                        'body' => 'Version ' . $this->setting('latest_version', '') . ' is out.',
+                        'deep_link' => '/settings?tab=updates'];
             default:
                 $label = ucfirst(str_replace('_', ' ', $event));
                 return ['title' => $title ?? $label,

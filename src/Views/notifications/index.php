@@ -35,6 +35,7 @@
                     'storage_low' => 'bi-hdd text-warning',
                     'repo_locked' => 'bi-lock-fill text-danger',
                     'missed_schedule' => 'bi-clock-history text-warning',
+                    'update_available' => 'bi-arrow-up-circle-fill text-primary',
                 ];
                 $icon = $iconMap[$n['type']] ?? 'bi-bell text-secondary';
             ?>

@@ -55,6 +55,8 @@ function bbs_agent_color(int $id): string
 {
     // Per-agent accent only. Blocks keep the dashboard-blue base color;
     // this hue is used as a thin identity stripe/dot so clients stay distinct.
+    // 0 is the server's own maintenance, which belongs to no client.
+    if ($id === 0) return 'var(--bs-secondary)';
     $hue = ($id * 137) % 360;
     return "hsl({$hue}, 58%, 56%)";
 }
@@ -965,6 +967,7 @@ function bbs_histogram_ticks(int $max): array
                              data-frequency="<?= htmlspecialchars($b['frequency']) ?>"
                              data-job-status="<?= htmlspecialchars($b['job_status'] ?? '') ?>"
                              data-failed-job-id="<?= (int) ($b['failed_job_id'] ?? 0) ?>"
+                             data-server-task="<?= $b['server_task'] ?? '' ?>"
                              style="top: <?= $laneTop ?>px; left: <?= round($startPct, 4) ?>%; width: max(var(--timeline-block-min-width), <?= round($timelineWidthPct, 4) ?>%); max-width: calc(100% - <?= round($startPct, 4) ?>%); --agent-accent: <?= bbs_agent_color((int) $b['agent_id']) ?>; --past-pct: <?= round($timelinePastPct, 2) ?>%;<?= $timelineMinWidth !== null ? ' --timeline-block-min-width: ' . $timelineMinWidth . ';' : '' ?>">
                         </div>
                     <?php endforeach; ?>
@@ -1072,11 +1075,12 @@ function bbs_histogram_ticks(int $max): array
                              data-estimated="<?= $b['estimated'] ? '1' : '0' ?>"
                              data-job-status="<?= htmlspecialchars($b['job_status'] ?? '') ?>"
                              data-failed-job-id="<?= (int) ($b['failed_job_id'] ?? 0) ?>"
+                             data-server-task="<?= $b['server_task'] ?? '' ?>"
                              style="top: <?= $top ?>px; height: <?= $height ?>px; left: calc(<?= $left ?>% + 4px); width: calc(<?= $laneWidth ?>% - 8px); --agent-accent: <?= $color ?>; --past-pct: <?= round($pastPct, 2) ?>%;">
                             <div class="agent"><?= htmlspecialchars($b['agent_name']) ?></div>
                             <div class="side">
                                 <div class="plan"><?= htmlspecialchars($b['plan_name']) ?></div>
-                                <div class="when"><?= htmlspecialchars($b['time_label']) ?> · ~<?= htmlspecialchars($durLabel) ?><?= $b['estimated'] ? ' est' : '' ?></div>
+                                <div class="when"><?= htmlspecialchars($b['time_label']) ?><?php if (empty($b['server_task'])): ?> · ~<?= htmlspecialchars($durLabel) ?><?= $b['estimated'] ? ' est' : '' ?><?php endif; ?></div>
                             </div>
                         </div>
                         <?php endforeach; ?>
@@ -1123,7 +1127,7 @@ function bbs_histogram_ticks(int $max): array
             <div class="row g-2 small">
                 <?php foreach ($otherSchedules as $s): ?>
                 <div class="col-md-6 col-lg-4" data-agent-id="<?= (int) $s['agent_id'] ?>">
-                    <a href="/clients/<?= (int) $s['agent_id'] ?>?tab=schedules" class="schedule-mini-card d-block p-2 rounded text-decoration-none border"
+                    <a<?php if (empty($s['server_task'])): ?> href="/clients/<?= (int) $s['agent_id'] ?>?tab=schedules"<?php elseif ($maintenanceUrl !== ''): ?> href="<?= $maintenanceUrl ?>"<?php endif; ?> class="schedule-mini-card d-block p-2 rounded text-decoration-none border"
                        style="--agent-accent: <?= bbs_agent_color((int) $s['agent_id']) ?>;">
                         <div class="fw-semibold"><?= htmlspecialchars($s['plan_name']) ?></div>
                         <div class="text-muted">
@@ -1280,7 +1284,16 @@ document.addEventListener('DOMContentLoaded', function () {
     function esc(s) { const d = document.createElement('div'); d.textContent = s ?? ''; return d.innerHTML; }
     const mobileScheduleQuery = window.matchMedia('(hover: none), (pointer: coarse)');
     function isMobileScheduleMode() { return mobileScheduleQuery.matches; }
+    // Where the server's own maintenance is set; empty for non-admins.
+    const maintenanceUrl = <?= json_encode($maintenanceUrl) ?>;
     function scheduleTooltipHtml(el) {
+        if (el.dataset.serverTask) {
+            return '<div class="tt-title">' + esc(el.dataset.planName) + '</div>' +
+                '<div class="tt-title">' + esc(el.dataset.agentName) + '</div>' +
+                '<div class="tt-meta">' + esc(el.dataset.frequency) + ', run by the server</div>' +
+                'Starts: <strong>' + esc(el.dataset.time) + '</strong>' +
+                (maintenanceUrl ? '<div class="tt-hint">' + (isMobileScheduleMode() ? 'Long press' : 'Click') + ' to change it in Settings</div>' : '');
+        }
         return '<div class="tt-title">' + esc(el.dataset.planName) + '</div>' +
             '<div class="tt-title">' + esc(el.dataset.agentName) + '</div>' +
             '<div class="tt-meta">' + esc(el.dataset.frequency) + '</div>' +
@@ -1305,6 +1318,10 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     }
     function openScheduleContext(el, point) {
+        if (el.dataset.serverTask) {
+            if (maintenanceUrl) window.location.href = maintenanceUrl;
+            return;
+        }
         ctxScheduleId = Number(el.dataset.scheduleId);
         ctxAgentId = Number(el.dataset.agentId);
         ctxFailedJobId = el.dataset.jobStatus === 'failed' ? Number(el.dataset.failedJobId || 0) : null;

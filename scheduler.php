@@ -3081,6 +3081,25 @@ if (!$lastCheckTime || strtotime($lastCheckTime) < time() - 3600) {
     $result = $updateService->checkForUpdate();
     if (isset($result['update_available']) && $result['update_available']) {
         echo date('Y-m-d H:i:s') . " Update available: v{$result['version']} (current: v{$result['current']})\n";
+        // Once per release (#599), not on every hourly check.
+        $notifiedVersion = $db->fetchOne("SELECT `value` FROM settings WHERE `key` = 'update_notified_version'")['value'] ?? '';
+        if ($notifiedVersion !== $result['version']) {
+            (new NotificationService())->notify(
+                'update_available',
+                null,
+                null,
+                "BBS {$result['version']} is available. This server runs {$result['current']}."
+                    . (!empty($result['url']) ? " Release notes: {$result['url']}" : ''),
+                'info'
+            );
+            $db->query(
+                "INSERT INTO settings (`key`, `value`) VALUES ('update_notified_version', ?)
+                 ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)",
+                [$result['version']]
+            );
+        }
+    } elseif (!isset($result['error'])) {
+        (new NotificationService())->resolve('update_available', null, null);
     }
 }
 
@@ -3286,30 +3305,8 @@ if ($selfBackup->isEnabled() && $selfBackup->isDue()) {
 // day at OR AFTER the configured hour (not an exact hour match) so a machine
 // that only comes online later that day still catches the once-per-week run.
 // Jobs are queued sequentially and processed one at a time by the scheduler.
-//
-// The day and hour are read in the zone the setting was saved in (the saving
-// admin's profile zone, kept in auto_compact_timezone). Before that was
-// stored, the check ran in UTC while every other schedule ran in a profile
-// zone, so "Thursday 05:00" fired at 07:00 for an admin two hours east (#556).
-$compactTzSetting = $db->fetchOne("SELECT `value` FROM settings WHERE `key` = 'auto_compact_timezone'");
-$compactTzName = $compactTzSetting['value'] ?? '';
-try {
-    $compactTz = new \DateTimeZone($compactTzName !== '' ? $compactTzName : 'UTC');
-} catch (\Exception $e) {
-    $compactTz = new \DateTimeZone('UTC');
-}
-$compactNow = new \DateTime('now', $compactTz);
-$dayOfWeek = (int) $compactNow->format('w'); // 0=Sunday, 6=Saturday
-$hourOfDay = (int) $compactNow->format('G'); // 0-23
-
-$compactDaySetting  = $db->fetchOne("SELECT `value` FROM settings WHERE `key` = 'auto_compact_day'");
-$compactHourSetting = $db->fetchOne("SELECT `value` FROM settings WHERE `key` = 'auto_compact_hour'");
-$compactDay  = isset($compactDaySetting['value'])  && $compactDaySetting['value']  !== '' ? (int) $compactDaySetting['value']  : 6;
-$compactHour = isset($compactHourSetting['value']) && $compactHourSetting['value'] !== '' ? (int) $compactHourSetting['value'] : 2;
-$compactDay  = max(0, min(6, $compactDay));
-$compactHour = max(0, min(23, $compactHour));
-
-if ($dayOfWeek === $compactDay && $hourOfDay >= $compactHour) {
+$compactSchedule = \BBS\Services\MaintenanceSchedule::get($db, 'compact');
+if (\BBS\Services\MaintenanceSchedule::isDue($compactSchedule)) {
     $lastAutoCompact = $db->fetchOne("SELECT `value` FROM settings WHERE `key` = 'last_auto_compact'");
     $lastAutoCompactTime = $lastAutoCompact['value'] ?? null;
 
@@ -3360,6 +3357,62 @@ if ($dayOfWeek === $compactDay && $hourOfDay >= $compactHour) {
     }
 }
 
+// Step 11b: Scheduled repository check (#591), off unless an admin turns it on.
+// A check can take hours, and queueing every repository at once would put
+// them all ahead of the night's backups. So a round queues one repository at a
+// time, longest unchecked first, and the next one when that has finished. What
+// a round does not get to before the next is due goes first in that one.
+$checkSchedule = \BBS\Services\MaintenanceSchedule::get($db, 'check');
+if ($checkSchedule['frequency'] !== 'off') {
+    $lastAutoCheck = $db->fetchOne("SELECT `value` FROM settings WHERE `key` = 'last_auto_check'")['value'] ?? null;
+    if (\BBS\Services\MaintenanceSchedule::isDue($checkSchedule)
+        && (!$lastAutoCheck || strtotime($lastAutoCheck) < time() - (6 * 86400))) {
+        $lastAutoCheck = date('Y-m-d H:i:s');
+        $db->query(
+            "INSERT INTO settings (`key`, `value`) VALUES ('last_auto_check', ?)
+             ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)",
+            [$lastAutoCheck]
+        );
+        echo date('Y-m-d H:i:s') . " Scheduled repository check: round started\n";
+    }
+
+    $roundDays = $checkSchedule['frequency'] === 'monthly' ? 27 : 6;
+    if ($lastAutoCheck && strtotime($lastAutoCheck) > time() - ($roundDays * 86400)) {
+        $checkPending = $db->fetchOne(
+            "SELECT id FROM backup_jobs WHERE task_type = 'repo_check' AND status IN ('queued', 'sent', 'running') LIMIT 1"
+        );
+        $repo = $checkPending ? null : $db->fetchOne("
+            SELECT r.id, r.name, r.agent_id
+            FROM repositories r
+            LEFT JOIN (
+                SELECT repository_id, MAX(queued_at) AS last_check
+                FROM backup_jobs WHERE task_type = 'repo_check' GROUP BY repository_id
+            ) c ON c.repository_id = r.id
+            WHERE r.locked_at IS NULL
+              AND EXISTS (SELECT 1 FROM archives ar WHERE ar.repository_id = r.id)
+              AND r.created_at < ?
+              AND (c.last_check IS NULL OR c.last_check < ?)
+            ORDER BY c.last_check, r.id
+            LIMIT 1
+        ", [$lastAutoCheck, $lastAutoCheck]);
+        if ($repo) {
+            $jobId = $db->insert('backup_jobs', [
+                'agent_id' => $repo['agent_id'],
+                'repository_id' => $repo['id'],
+                'task_type' => 'repo_check',
+                'status' => 'queued',
+            ]);
+            $db->insert('server_log', [
+                'agent_id' => $repo['agent_id'],
+                'backup_job_id' => $jobId,
+                'level' => 'info',
+                'message' => "Scheduled check job #{$jobId} queued for repository \"{$repo['name']}\"",
+            ]);
+            echo date('Y-m-d H:i:s') . " Scheduled repository check: queued job #{$jobId}\n";
+        }
+    }
+}
+
 // Step 12: Auto-sync GitHub borg versions (daily, or if table is empty)
 {
     $borgService = new \BBS\Services\BorgVersionService();
@@ -3387,8 +3440,8 @@ if ($dayOfWeek === $compactDay && $hourOfDay >= $compactHour) {
     }
 }
 
-// Step 13: Daily auto-update of borg (if enabled, at 3 AM)
-if ($hourOfDay === 3) {
+// Step 13: Daily auto-update of borg (if enabled, at 3 AM in the compact's zone)
+if ((int) (new \DateTime('now', $compactSchedule['timezone']))->format('G') === 3) {
     $borgService = $borgService ?? new \BBS\Services\BorgVersionService();
     if ($borgService->isAutoUpdateEnabled()) {
         $lastBorgAutoUpdate = $db->fetchOne("SELECT `value` FROM settings WHERE `key` = 'last_borg_auto_update'");

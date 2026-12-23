@@ -26,6 +26,10 @@ $compactHour = (int) ($settings['auto_compact_hour'] ?? 2);
 // a save stamps the schedule with the saving admin's profile zone (#556).
 $compactTz   = (string) ($settings['auto_compact_timezone'] ?? '');
 $viewerTz    = (string) ($_SESSION['timezone'] ?? 'UTC');
+$checkFreq   = $settings['auto_check_frequency'] ?? 'off';
+$checkDay    = (int) ($settings['auto_check_day'] ?? 0);
+$checkHour   = (int) ($settings['auto_check_hour'] ?? 3);
+$checkTz     = ($settings['auto_check_timezone'] ?? '') ?: $viewerTz;
 ?>
 <form method="POST" action="/settings">
     <input type="hidden" name="csrf_token" value="<?= $this->csrfToken() ?>">
@@ -205,6 +209,35 @@ $viewerTz    = (string) ($_SESSION['timezone'] ?? 'UTC');
             </select>
         </div>
         <div class="settings-row-default">Default: Saturday 02:00</div>
+    </div>
+
+    <div class="settings-row">
+        <div>
+            <div class="settings-row-label">Scheduled Repository Check</div>
+            <p class="settings-row-help">Runs <code>borg check</code> on every repository that has recovery points, one after another, and sends a Check Failed notification if one is damaged. A check reads the whole repository and can take hours; backups to that repository wait until it is done. Monthly runs on the first chosen weekday of the month.</p>
+            <p class="settings-row-help">
+                Time is in <strong><?= htmlspecialchars($checkTz) ?></strong><?= $checkTz !== $viewerTz ? '; changing it stores the time in your zone, ' . htmlspecialchars($viewerTz) : '' ?>.
+            </p>
+        </div>
+        <div class="settings-row-control">
+            <input type="hidden" name="auto_check_timezone" id="autoCheckTimezone" value="<?= htmlspecialchars($checkTz) ?>">
+            <select class="form-select" name="auto_check_frequency" style="max-width:120px;">
+                <?php foreach (['off' => 'Off', 'weekly' => 'Weekly', 'monthly' => 'Monthly'] as $freq => $freqLabel): ?>
+                <option value="<?= $freq ?>" <?= $checkFreq === $freq ? 'selected' : '' ?>><?= $freqLabel ?></option>
+                <?php endforeach; ?>
+            </select>
+            <select class="form-select" name="auto_check_day" style="max-width:150px;" onchange="document.getElementById('autoCheckTimezone').value=<?= htmlspecialchars(json_encode($viewerTz)) ?>">
+                <?php foreach ($dayNames as $i => $dn): ?>
+                <option value="<?= $i ?>" <?= $checkDay === $i ? 'selected' : '' ?>><?= $dn ?></option>
+                <?php endforeach; ?>
+            </select>
+            <select class="form-select" name="auto_check_hour" style="max-width:120px;" onchange="document.getElementById('autoCheckTimezone').value=<?= htmlspecialchars(json_encode($viewerTz)) ?>">
+                <?php for ($h = 0; $h < 24; $h++): ?>
+                <option value="<?= $h ?>" <?= $checkHour === $h ? 'selected' : '' ?>><?= sprintf('%02d:00', $h) ?></option>
+                <?php endfor; ?>
+            </select>
+        </div>
+        <div class="settings-row-default">Default: Off</div>
     </div>
 
     <div class="settings-actions">
@@ -505,7 +538,7 @@ $smtpSecure = $settings['smtp_secure'] ?? match ($smtpPortForDefault) {
 <form method="POST" action="/settings">
     <input type="hidden" name="csrf_token" value="<?= $this->csrfToken() ?>">
     <input type="hidden" name="_tab" value="notifications">
-    <input type="hidden" name="_checkboxes" value="inapp_notify_success_events">
+    <input type="hidden" name="_checkboxes" value="inapp_notify_success_events,email_on_update_available">
 
     <h5 class="settings-group">Outgoing Mail</h5>
 
@@ -563,6 +596,22 @@ $smtpSecure = $settings['smtp_secure'] ?? match ($smtpPortForDefault) {
                    value="<?= htmlspecialchars($settings['smtp_from'] ?? '') ?>" placeholder="backups@example.com">
         </div>
         <div class="settings-row-default">&nbsp;</div>
+    </div>
+
+    <div class="settings-row">
+        <div>
+            <div class="settings-row-label">Email admins when a BBS update is available</div>
+            <p class="settings-row-help">One email per release, to every admin with an email address. To send it elsewhere, tick Update Available on a service under <a href="/settings?tab=push">Apprise</a>.</p>
+        </div>
+        <div class="settings-row-control">
+            <div class="form-check form-switch mb-0">
+                <input class="form-check-input" type="checkbox" role="switch" name="email_on_update_available" value="1"
+                       id="email_on_update_available" <?= ($settings['email_on_update_available'] ?? '0') === '1' ? 'checked' : '' ?>>
+                <label class="form-check-label" for="email_on_update_available"
+                       data-on="On" data-off="Off"><?= ($settings['email_on_update_available'] ?? '0') === '1' ? 'On' : 'Off' ?></label>
+            </div>
+        </div>
+        <div class="settings-row-default">Default: Off</div>
     </div>
 
     <h5 class="settings-group">In-App Notifications</h5>
@@ -626,6 +675,9 @@ $eventGroups = [
     'Schedules' => [
         'missed_schedule' => 'Missed Schedule',
     ],
+    'Server' => [
+        'update_available' => 'Update Available',
+    ],
 ];
 // Flatten for easy lookup
 $eventTypes = [];
@@ -652,6 +704,7 @@ $eventColors = [
     'storage_low' => 'warning',
     'certificate_expiring' => 'warning',
     'missed_schedule' => 'warning',
+    'update_available' => 'warning',
 ];
 $notifServices = $this->db->fetchAll("SELECT * FROM notification_services ORDER BY name ASC");
 foreach ($notifServices as &$ns) {

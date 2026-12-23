@@ -29,6 +29,8 @@ class NotificationServiceController extends Controller
         's3_sync_done' => 'Offsite Sync Done',
         // Schedules
         'missed_schedule' => 'Missed Schedule',
+        // Server
+        'update_available' => 'Update Available',
     ];
 
     private array $serviceNames = [

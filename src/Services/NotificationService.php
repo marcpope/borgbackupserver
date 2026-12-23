@@ -25,6 +25,7 @@ class NotificationService
      */
     private const PER_RUN_EVENTS = [
         'backup_warning',
+        'update_available', // a newer release replaces the notice of the last
     ];
 
     private const ALWAYS_SEND_EVENTS = [
@@ -212,6 +213,8 @@ class NotificationService
             's3_sync_done' => 'Offsite Sync Done',
             // Schedules
             'missed_schedule' => 'Missed Schedule',
+            // Server
+            'update_available' => 'Update Available',
         ];
     }
 
@@ -367,7 +370,12 @@ class NotificationService
         if ($userId === null) {
             return ['1=1', []];
         }
-        return ['(n.user_id IS NULL OR n.user_id = ?)', [$userId]];
+        // Only admins can update the server, so only they are told about it.
+        $where = '(n.user_id IS NULL OR n.user_id = ?)';
+        if (!(new PermissionService())->isAdmin($userId)) {
+            $where .= " AND n.type != 'update_available'";
+        }
+        return [$where, [$userId]];
     }
 
     private function getAgentFilter(?int $userId): array

@@ -388,6 +388,41 @@ class ScheduleController extends Controller
             $shownAgents[(int) $o['agent_id']] = $o['agent_name'];
         }
 
+        // The server's own maintenance (#595), added last so it stays out of
+        // the client filter. Skipped when there are no plans, so a new
+        // install still gets the "create a backup plan" message.
+        $viewerTz = new \DateTimeZone($userTz);
+        $serverTasks = empty($schedules) ? [] : ['compact' => 'Compact', 'check' => 'Repository check'];
+        foreach ($serverTasks as $task => $label) {
+            $ms = \BBS\Services\MaintenanceSchedule::get($this->db, $task);
+            if ($ms['frequency'] === 'monthly') {
+                $other[] = [
+                    'server_task' => $task,
+                    'plan_name' => $label,
+                    'agent_id' => 0,
+                    'agent_name' => 'All repositories',
+                    'next_run' => \BBS\Services\MaintenanceSchedule::nextRun($ms),
+                ];
+            } elseif ($ms['frequency'] === 'weekly') {
+                $start = new \DateTime((new \DateTime('monday this week', $viewerTz))->format('Y-m-d'), $ms['timezone']);
+                $start->modify('+' . (($ms['day'] + 6) % 7) . ' days')->setTime($ms['hour'], 0)->setTimezone($viewerTz);
+                $blocks[] = [
+                    'server_task' => $task,
+                    'schedule_id' => 0,
+                    'plan_id' => 0,
+                    'plan_name' => $label,
+                    'agent_id' => 0,
+                    'agent_name' => 'All repositories',
+                    'day_idx' => ((int) $start->format('N')) - 1,
+                    'start_min' => ((int) $start->format('G')) * 60 + (int) $start->format('i'),
+                    'duration_min' => 15,
+                    'estimated' => false,
+                    'frequency' => 'weekly',
+                    'time_label' => $is24h ? $start->format('H:i') : $start->format('g:i A'),
+                ];
+            }
+        }
+
         // Raw schedule map for the "Change Time" modal. Keyed by schedule id.
         $scheduleMap = [];
         foreach ($schedules as $s) {
@@ -413,6 +448,7 @@ class ScheduleController extends Controller
             'otherSchedules' => $other,
             'shownAgents' => $shownAgents,
             'userTz' => $userTz,
+            'maintenanceUrl' => $this->isAdmin() ? '/settings?tab=agent' : '',
             'csrfToken' => $this->csrfToken(),
         ]);
     }

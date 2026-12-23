@@ -249,13 +249,15 @@ class SettingsController extends Controller
         $this->requireAdmin();
         $this->verifyCsrf();
 
-        $allowed = ['max_queue', 's3_max_concurrent', 'server_host', 'ssh_port', 'agent_poll_interval', 'stall_timeout_minutes', 'session_timeout_hours', 'default_theme', 'smtp_host', 'smtp_port', 'smtp_user', 'smtp_secure', 'smtp_from', 'notification_retention_days', 'storage_alert_threshold', 'apprise_urls', 'self_backup_retention', 'auto_retry_max_attempts', 'job_offline_grace_minutes', 'auto_retry_backoff_minutes', 'agent_offline_notify_minutes', 'auto_compact_day', 'auto_compact_hour', 'auto_compact_timezone', 'backup_overdue_hours'];
+        $allowed = ['max_queue', 's3_max_concurrent', 'server_host', 'ssh_port', 'agent_poll_interval', 'stall_timeout_minutes', 'session_timeout_hours', 'default_theme', 'smtp_host', 'smtp_port', 'smtp_user', 'smtp_secure', 'smtp_from', 'notification_retention_days', 'storage_alert_threshold', 'apprise_urls', 'self_backup_retention', 'auto_retry_max_attempts', 'job_offline_grace_minutes', 'auto_retry_backoff_minutes', 'agent_offline_notify_minutes', 'auto_compact_day', 'auto_compact_hour', 'auto_compact_timezone', 'auto_check_frequency', 'auto_check_day', 'auto_check_hour', 'auto_check_timezone', 'backup_overdue_hours'];
 
-        // The compact schedule is read in this zone (#556); anything that is
-        // not a known zone falls back to the saving admin's profile zone.
-        if (isset($_POST['auto_compact_timezone'])
-            && !in_array($_POST['auto_compact_timezone'], timezone_identifiers_list(), true)) {
-            $_POST['auto_compact_timezone'] = $_SESSION['timezone'] ?? 'UTC';
+        // The compact and check schedules are read in these zones (#556);
+        // anything that is not a known zone falls back to the saving admin's
+        // profile zone.
+        foreach (['auto_compact_timezone', 'auto_check_timezone'] as $tzKey) {
+            if (isset($_POST[$tzKey]) && !in_array($_POST[$tzKey], timezone_identifiers_list(), true)) {
+                $_POST[$tzKey] = $_SESSION['timezone'] ?? 'UTC';
+            }
         }
 
         $oldServerHost = null;
@@ -298,7 +300,7 @@ class SettingsController extends Controller
         // reset. A form that predates this (a page left open across an update)
         // sends nothing, and then only the boxes actually ticked are written —
         // it can still turn something on, never silently off.
-        $checkboxKeys = ['maintenance_mode', 'email_on_backup_failed', 'email_on_backup_warning', 'email_on_agent_offline', 'email_on_storage_low', 'email_on_repo_locked', 'email_on_missed_schedule', 'apprise_on_backup_failed', 'apprise_on_backup_warning', 'apprise_on_agent_offline', 'apprise_on_storage_low', 'apprise_on_repo_locked', 'apprise_on_missed_schedule', 'force_2fa', 'debug_mode', 'self_backup_enabled', 'self_backup_catalogs', 'telemetry_opt_out', 'inapp_notify_success_events', 'auto_retry_failed_backups', 'auto_update_agents', 'precount_files'];
+        $checkboxKeys = ['maintenance_mode', 'email_on_backup_failed', 'email_on_backup_warning', 'email_on_agent_offline', 'email_on_storage_low', 'email_on_repo_locked', 'email_on_missed_schedule', 'email_on_update_available', 'apprise_on_backup_failed', 'apprise_on_backup_warning', 'apprise_on_agent_offline', 'apprise_on_storage_low', 'apprise_on_repo_locked', 'apprise_on_missed_schedule', 'force_2fa', 'debug_mode', 'self_backup_enabled', 'self_backup_catalogs', 'telemetry_opt_out', 'inapp_notify_success_events', 'auto_retry_failed_backups', 'auto_update_agents', 'precount_files'];
 
         if (array_key_exists('_checkboxes', $_POST)) {
             $declared = array_filter(array_map('trim', explode(',', (string) $_POST['_checkboxes'])));
