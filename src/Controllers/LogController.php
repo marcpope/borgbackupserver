@@ -11,6 +11,9 @@ class LogController extends Controller
         $this->requireAuth();
 
         $level = $_GET['level'] ?? '';
+        if (!in_array($level, ['info', 'warning', 'error'], true)) {
+            $level = '';
+        }
         $clientId = !empty($_GET['client']) ? (int) $_GET['client'] : 0;
         // Time-window filter (used by the dashboard "Errors (24h)" tile so
         // the linked page only shows the same 24h window the count counted —
@@ -27,7 +30,7 @@ class LogController extends Controller
         $where = "(sl.agent_id IS NULL OR {$agentWhere})";
         $params = $agentParams;
 
-        if ($level && in_array($level, ['info', 'warning', 'error'])) {
+        if ($level) {
             $where .= ' AND sl.level = ?';
             $params[] = $level;
         }

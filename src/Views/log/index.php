@@ -1,7 +1,7 @@
 <?php $clientParam = $currentClient ? "&client={$currentClient}" : ''; ?>
 <div class="d-flex justify-content-between align-items-center mb-3">
     <div>
-        <select class="form-select form-select-sm d-inline-block" style="width: auto;" onchange="window.location='/log?client='+this.value<?= $currentLevel ? "+'&level={$currentLevel}'" : '' ?>">
+        <select class="form-select form-select-sm d-inline-block" style="width: auto;" onchange="window.location='/log?client='+this.value<?= $currentLevel ? "+'&amp;level=" . rawurlencode($currentLevel) . "'" : '' ?>">
             <option value="">All Clients</option>
             <?php foreach ($agents as $a): ?>
             <option value="<?= $a['id'] ?>" <?= $currentClient == $a['id'] ? 'selected' : '' ?>><?= htmlspecialchars($a['name']) ?></option>
@@ -131,7 +131,7 @@
 <nav class="mt-3">
     <ul class="pagination pagination-sm justify-content-center mb-0">
         <?php
-        $filterParams = ($currentLevel ? "&level={$currentLevel}" : '') . ($currentClient ? "&client={$currentClient}" : '');
+        $filterParams = ($currentLevel ? '&level=' . rawurlencode($currentLevel) : '') . ($currentClient ? "&client={$currentClient}" : '');
         $maxVisible = 5;
         $start = max(1, $page - 2);
         $end = min($pages, $start + $maxVisible - 1);
