@@ -377,11 +377,11 @@ if ($savings >= 100 && $archive['deduplicated_size'] > 0) {
     </div>
     <div class="card-body p-0">
         <div class="table-responsive">
-            <table class="table table-sm table-hover small mb-0">
+            <table class="table table-sm table-hover small mb-0" id="fileBrowserTable">
                 <thead>
                     <tr>
-                        <th>Path</th>
-                        <th class="text-end" style="width:100px;">Size</th>
+                        <th data-sort="path" style="cursor:pointer;" title="Sort by path">Path<i class="bi ms-1"></i></th>
+                        <th data-sort="size" class="text-end text-nowrap" style="width:100px;cursor:pointer;" title="Sort by size">Size<i class="bi ms-1"></i></th>
                         <th style="width:90px;">Status</th>
                     </tr>
                 </thead>
@@ -422,6 +422,8 @@ document.addEventListener('keydown', function(e) {
     var prevArchiveId = <?= $prevArchive ? (int) $prevArchive['id'] : 'null' ?>;
     var currentStatus = '';
     var currentSearch = '';
+    var currentSort = 'path';
+    var currentDir = 'asc';
     var currentPage = 1;
     var perPage = 50;
     var searchTimeout = null;
@@ -485,7 +487,8 @@ document.addEventListener('keydown', function(e) {
         tbody.innerHTML = '<tr><td colspan="3" class="text-center text-muted py-4"><span class="spinner-border spinner-border-sm me-1"></span> Loading...</td></tr>';
 
         var url = '/clients/' + agentId + '/repo/' + repoId + '/archive/' + archiveId + '/files'
-            + '?page=' + currentPage + '&per_page=' + perPage;
+            + '?page=' + currentPage + '&per_page=' + perPage
+            + '&sort=' + currentSort + '&dir=' + currentDir;
         if (currentStatus) url += '&status=' + encodeURIComponent(currentStatus);
         if (currentSearch) url += '&search=' + encodeURIComponent(currentSearch);
         if (currentStatus === 'deleted' && prevArchiveId) url += '&prev_archive_id=' + prevArchiveId;
@@ -534,6 +537,33 @@ document.addEventListener('keydown', function(e) {
         currentPage = 1;
         loadFiles();
     });
+
+    // Sorting happens on the server, across the whole list and not just the
+    // page on screen. Size starts with the largest.
+    var sortHeaders = document.querySelectorAll('#fileBrowserTable th[data-sort]');
+    function showSort() {
+        sortHeaders.forEach(function(th) {
+            var active = th.dataset.sort === currentSort;
+            var icon = th.querySelector('i');
+            icon.className = 'bi ms-1 ' + (!active ? 'bi-arrow-down-up text-muted' : (currentDir === 'asc' ? 'bi-sort-down-alt' : 'bi-sort-up-alt'));
+            icon.style.fontSize = '0.7rem';
+            icon.style.opacity = active ? '1' : '0.4';
+        });
+    }
+    sortHeaders.forEach(function(th) {
+        th.addEventListener('click', function() {
+            if (currentSort === th.dataset.sort) {
+                currentDir = currentDir === 'asc' ? 'desc' : 'asc';
+            } else {
+                currentSort = th.dataset.sort;
+                currentDir = currentSort === 'size' ? 'desc' : 'asc';
+            }
+            currentPage = 1;
+            showSort();
+            loadFiles();
+        });
+    });
+    showSort();
 
     document.getElementById('fileBrowserSearch').addEventListener('input', function() {
         clearTimeout(searchTimeout);

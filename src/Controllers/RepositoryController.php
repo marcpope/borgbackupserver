@@ -879,7 +879,8 @@ class RepositoryController extends Controller
 
     /**
      * GET /clients/{agentId}/repo/{id}/archive/{archiveId}/files
-     * AJAX endpoint: paginated file list from ClickHouse with status filter + search.
+     * AJAX endpoint: paginated file list from ClickHouse with status filter + search,
+     * sorted by path or size (#565).
      */
     public function archiveFiles(int $agentId, int $id, int $archiveId): void
     {
@@ -903,6 +904,8 @@ class RepositoryController extends Controller
         $perPage = min(100, max(10, (int) ($_GET['per_page'] ?? 50)));
         $offset = ($page - 1) * $perPage;
         $prevArchiveId = !empty($_GET['prev_archive_id']) ? (int) $_GET['prev_archive_id'] : 0;
+        $dir = ($_GET['dir'] ?? '') === 'desc' ? 'DESC' : 'ASC';
+        $orderBy = ($_GET['sort'] ?? '') === 'size' ? "file_size {$dir}, path" : "path {$dir}";
 
         $aid = (int) $agentId;
         $arid = (int) $archiveId;
@@ -931,7 +934,7 @@ class RepositoryController extends Controller
                 $countRow = $ch->fetchOne("SELECT count() as cnt FROM file_catalog WHERE {$where}", $params);
                 $total = (int) ($countRow['cnt'] ?? 0);
 
-                $files = $ch->fetchAllOrdered("SELECT path, file_name, file_size, 'deleted' as status FROM file_catalog WHERE {$where} ORDER BY path LIMIT {$perPage} OFFSET {$offset}", $params);
+                $files = $ch->fetchAllOrdered("SELECT path, file_name, file_size, 'deleted' as status FROM file_catalog WHERE {$where} ORDER BY {$orderBy} LIMIT {$perPage} OFFSET {$offset}", $params);
             } else {
                 $where = "agent_id = {$aid} AND archive_id = {$arid} AND path != ''";
                 $params = [];
@@ -952,7 +955,7 @@ class RepositoryController extends Controller
                 $countRow = $ch->fetchOne("SELECT count() as cnt FROM file_catalog WHERE {$where}", $params);
                 $total = (int) ($countRow['cnt'] ?? 0);
 
-                $files = $ch->fetchAllOrdered("SELECT path, file_name, file_size, status FROM file_catalog WHERE {$where} ORDER BY path LIMIT {$perPage} OFFSET {$offset}", $params);
+                $files = $ch->fetchAllOrdered("SELECT path, file_name, file_size, status FROM file_catalog WHERE {$where} ORDER BY {$orderBy} LIMIT {$perPage} OFFSET {$offset}", $params);
             }
 
             $this->json(['files' => $files, 'total' => $total, 'page' => $page]);
