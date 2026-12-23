@@ -566,6 +566,29 @@
         });
     }
 
+    // Show "Preparing download" on the button until the server sends the first
+    // bytes, which carry the form's token back as a cookie.
+    function showPreparing(btn, formId) {
+        const token = Date.now().toString(36);
+        document.querySelector('#' + formId + ' [name=download_token]').value = token;
+        const label = btn.innerHTML;
+        const started = Date.now();
+        btn.style.pointerEvents = 'none';
+        function tick() {
+            if (document.cookie.split('; ').includes('bbs_download=' + token)) {
+                clearInterval(timer);
+                btn.innerHTML = label;
+                btn.style.pointerEvents = '';
+                return;
+            }
+            const secs = Math.floor((Date.now() - started) / 1000);
+            btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Preparing download… ' +
+                Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0');
+        }
+        const timer = setInterval(tick, 500);
+        tick();
+    }
+
     // Form submission helpers
     function fillFormAndSubmit(formId, archiveFieldId, filesContainerId, destFieldId) {
         const container = document.getElementById(filesContainerId);
@@ -603,6 +626,8 @@
                         '<input type="hidden" name="archive_id" value="' + aid + '">';
                     if (destFieldId) {
                         form.innerHTML += '<input type="hidden" name="destination" value="' + esc(document.getElementById('restore-destination').value) + '">';
+                    } else {
+                        form.innerHTML += '<input type="hidden" name="download_token" value="' + document.querySelector('#' + formId + ' [name=download_token]').value + '">';
                     }
                     paths.forEach(p => {
                         form.innerHTML += '<input type="hidden" name="files[]" value="' + esc(p) + '">';
@@ -664,6 +689,7 @@
             ? 'Download the entire archive as a .tar.gz?'
             : 'Download ' + count + ' path(s) as a .tar.gz archive?';
         confirmAction(msg, function() {
+            showPreparing(downloadBtn, 'download-form');
             fillFormAndSubmit('download-form', 'download-archive-id', 'download-files-container', null);
         });
     });
@@ -930,6 +956,7 @@
                     input.value = sel.dataset.db;
                     fields.appendChild(input);
                 });
+                showPreparing(dbDownloadBtn, 'db-download-form');
                 form.submit();
             });
         });

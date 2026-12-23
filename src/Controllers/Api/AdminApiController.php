@@ -5010,13 +5010,13 @@ class AdminApiController extends Controller
      * Body: {"archive_id": N, "paths": ["/etc/nginx", ...]}
      *
      * Streams the selection back as a .tar.gz, the same way the web page
-     * does — same extraction, same staging, same disk pre-flight, because it
+     * does — same export, same spooling, same disk pre-flight, because it
      * is the same service underneath.
      *
      * Errors come back as JSON, but only before streaming starts. Once the
      * body is flowing the status is already sent, so a mid-transfer failure
-     * can only truncate the download; the file itself is verified by the
-     * extraction before a byte is written.
+     * can only truncate the download. A truncated file fails gzip's own
+     * check when it is unpacked.
      */
     public function downloadArchive(int $id): void
     {

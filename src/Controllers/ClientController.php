@@ -1560,7 +1560,7 @@ class ClientController extends Controller
 
     /**
      * POST /clients/{id}/download
-     * Extracts selected paths from a borg archive on the server and streams as tar.gz.
+     * Streams selected paths from a borg archive as tar.gz.
      */
     public function download(int $id): void
     {
@@ -1590,12 +1590,13 @@ class ClientController extends Controller
             $this->redirect("/clients/{$id}?tab=restore");
         }
 
-        // The extraction can take many minutes. Holding the session that long
+        // A download can take many minutes. Holding the session that long
         // left every other page in this browser waiting until it finished
         // (#601), so the lock goes now and comes back only to save an error.
         session_write_close();
+        $this->sendDownloadToken();
 
-        // The extraction and streaming live in ArchiveDownloadService so the
+        // The export and streaming live in ArchiveDownloadService so the
         // API shares one implementation rather than a second copy of the most
         // intricate path in the app.
         try {
@@ -1604,6 +1605,18 @@ class ClientController extends Controller
             session_start();
             $this->flash('danger', 'Download failed: ' . $e->getMessage());
             $this->redirect("/clients/{$id}?tab=restore");
+        }
+    }
+
+    /**
+     * Echo the form's token back as a cookie. It arrives with the first bytes
+     * of the download, which tells the page to stop showing "Preparing".
+     */
+    private function sendDownloadToken(): void
+    {
+        $token = $_POST['download_token'] ?? '';
+        if (is_string($token) && preg_match('/^[a-z0-9]{1,32}$/', $token)) {
+            setcookie('bbs_download', $token, ['expires' => time() + 60, 'path' => '/', 'samesite' => 'Lax']);
         }
     }
 
@@ -1638,6 +1651,7 @@ class ClientController extends Controller
         }
 
         session_write_close(); // as in download() (#601)
+        $this->sendDownloadToken();
         try {
             $groups = (new \BBS\Services\ArchiveDatabaseService())->groups($id, $archiveId, $archive['databases_backed_up']);
             $paths = \BBS\Services\ArchiveDatabaseService::downloadPaths($groups, $configId, $config['slug'], $names);

@@ -587,64 +587,57 @@ case "$ACTION" in
         echo "OK"
         ;;
 
-    borg-extract)
-        # Run borg extract as the repo-owning user
-        # Usage: bbs-ssh-helper borg-extract <username> <tmpdir> <passphrase|-> <repo::archive> [paths...]
+    borg-export-tar)
+        # Write an archive, or paths from it, to stdout as a .tar.gz
+        # Usage: bbs-ssh-helper borg-export-tar <username> <passphrase|-> <repo::archive> [paths...]
         # When <passphrase> is "-", the passphrase is read from the first
-        # line of stdin (avoids argv/`ps` exposure).
+        # line of stdin (avoids argv/`ps` exposure). borg is stopped when
+        # stdin closes, so a cancelled download releases the repository.
         USERNAME="${2:-}"
-        TMPDIR="${3:-}"
-        PASSPHRASE="${4:-}"
+        PASSPHRASE="${3:-}"
+        ARCHIVE="${4:-}"
         shift 4 2>/dev/null || true
         if [ "$PASSPHRASE" = "-" ]; then IFS= read -r PASSPHRASE || PASSPHRASE=""; fi
 
-        if [ -z "$USERNAME" ] || [ -z "$TMPDIR" ] || [ $# -eq 0 ]; then
-            echo "Usage: bbs-ssh-helper borg-extract <username> <tmpdir> <passphrase> <repo::archive> [paths...]"
-            exit 1
+        # stdout is the archive, so errors go to stderr
+        if [ -z "$USERNAME" ] || [[ "$ARCHIVE" != *::?* ]]; then
+            echo "Usage: bbs-ssh-helper borg-export-tar <username> <passphrase> <repo::archive> [paths...]" >&2
+            exit 2
         fi
 
         if [[ ! "$USERNAME" =~ ^bbs-[a-z0-9_-]+$ ]]; then
-            echo "Error: username must match bbs-[a-z0-9_-]+"
-            exit 1
+            echo "Error: username must match bbs-[a-z0-9_-]+" >&2
+            exit 2
         fi
 
-        # Safety: staging must be a bbs-download-/bbs-restore- directory under
-        # the data volume's tmp (preferred, #344) or legacy /tmp. Checked on
-        # the canonical path so "/tmp/../etc" cannot pass, and not a symlink.
-        if [ -L "$TMPDIR" ] || [[ ! "$(readlink -m "$TMPDIR")" =~ ^(/var/bbs/tmp|/tmp)/bbs-(download|restore)-[A-Za-z0-9]+$ ]]; then
-            echo "Error: tmpdir must be /var/bbs/tmp/bbs-download-* (or /tmp/bbs-download-*)"
-            exit 1
+        if ! is_allowed_path "${ARCHIVE%%::*}"; then
+            echo "Error: repo path must be under /var/bbs/ or a registered storage location" >&2
+            exit 2
         fi
-        TMPDIR=$(readlink -m "$TMPDIR")
-
-        # Ensure tmpdir exists and is writable by the user
-        mkdir -p "$TMPDIR"
-        chown "$USERNAME":www-data "$TMPDIR"
-        chmod 770 "$TMPDIR"
 
         # Per-user borg cache dir (matches scheduler.php and bbs-update)
         BORG_DIR="/var/bbs/cache/$USERNAME"
         mkdir -p "$BORG_DIR"
         chown "$USERNAME":"$USERNAME" "$BORG_DIR"
 
-        # Run borg extract as the repo-owning user
-        cd "$TMPDIR"
+        # Run borg as the repo-owning user
+        exec 3<&0
         sudo -u "$USERNAME" \
             BORG_PASSPHRASE="$PASSPHRASE" \
             BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK=yes \
             BORG_RELOCATED_REPO_ACCESS_IS_OK=yes \
             BORG_BASE_DIR="$BORG_DIR" \
             HOME="$BORG_DIR" \
-            borg extract "$@" 2>&1
+            borg export-tar --tar-filter=gzip -- "$ARCHIVE" - "$@" </dev/null 3<&- &
+        BORG_PID=$!
 
-        EXIT_CODE=$?
+        # sudo ignores a signal from its own process group, hence setsid
+        ( read -r _ <&3 || true; setsid kill -TERM "$BORG_PID" ) >/dev/null 2>&1 &
+        WATCH_PID=$!
 
-        # Make extracted files readable by www-data for tar/streaming
-        # Redirect to /dev/null to avoid SIGPIPE if caller closed the pipe
-        chown -R "$USERNAME":www-data "$TMPDIR" >/dev/null 2>&1
-        find "$TMPDIR" -type d -exec chmod 770 {} + >/dev/null 2>&1
-        find "$TMPDIR" -type f -exec chmod 660 {} + >/dev/null 2>&1
-
+        EXIT_CODE=0
+        wait "$BORG_PID" || EXIT_CODE=$?
+        kill "$WATCH_PID" 2>/dev/null || true
         exit $EXIT_CODE
         ;;
 

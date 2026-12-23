@@ -4133,6 +4133,7 @@ GRANT ALL PRIVILEGES ON DATABASE mydb TO <span id="pgUser2g">bbs_backup</span>;<
     <form id="download-form" method="POST" action="/clients/<?= $agent['id'] ?>/download" style="display:none;">
         <input type="hidden" name="csrf_token" value="<?= $this->csrfToken() ?>">
         <input type="hidden" name="archive_id" id="download-archive-id">
+        <input type="hidden" name="download_token">
         <div id="download-files-container"></div>
     </form>
     </div><!-- end files-restore-section -->
@@ -4190,6 +4191,7 @@ GRANT ALL PRIVILEGES ON DATABASE mydb TO <span id="pgUser2g">bbs_backup</span>;<
         <form id="db-download-form" method="POST" action="/clients/<?= $agent['id'] ?>/download-databases" style="display:none;">
             <input type="hidden" name="csrf_token" value="<?= $this->csrfToken() ?>">
             <input type="hidden" name="archive_id" id="db-download-archive-id">
+            <input type="hidden" name="download_token">
             <input type="hidden" name="plugin_config_id" id="db-download-config-id">
             <div id="db-download-fields"></div>
         </form>
