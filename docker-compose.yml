@@ -50,6 +50,12 @@ services:
       # To store backups on a specific disk or path instead of Docker's internal storage,
       # replace the line above with a bind mount:
       # - /mnt/backups:/var/bbs
+    # Only if ClickHouse fails to start with "Permission denied" on
+    # /sys/class/hwmon, as it does inside an LXC container: hides the host's
+    # temperature sensors from it. Leave this out otherwise, since the container
+    # will not start on a host that has no such folder.
+    # tmpfs:
+    #   - /sys/class/hwmon
     restart: unless-stopped
     # On stop the container shuts MariaDB and ClickHouse down in order
     # (#440). Docker's default 10s is too short for a MariaDB flush.

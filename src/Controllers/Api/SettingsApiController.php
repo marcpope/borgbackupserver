@@ -47,6 +47,7 @@ class SettingsApiController extends Controller
             'precount_files' => 'bool',
             'backup_overdue_hours' => 'int',
             'auto_update_agents' => 'bool',
+            'auto_compact_frequency' => 'str',
             'auto_compact_day' => 'int',
             'auto_compact_hour' => 'int',
             'auto_compact_timezone' => 'str',
@@ -142,6 +143,7 @@ class SettingsApiController extends Controller
         'precount_files' => '1',
         'backup_overdue_hours' => '48',
         'auto_update_agents' => '1',
+        'auto_compact_frequency' => 'weekly',
         'auto_compact_day' => '6',
         'auto_compact_hour' => '2',
         'auto_check_frequency' => 'off',
@@ -298,9 +300,11 @@ class SettingsApiController extends Controller
                 $this->json(['error' => "{$tzKey} must be an IANA timezone name, e.g. Europe/Berlin"], 422);
             }
         }
-        if (array_key_exists('auto_check_frequency', $input)
-            && !in_array($input['auto_check_frequency'], \BBS\Services\MaintenanceSchedule::CHECK_FREQUENCIES, true)) {
-            $this->json(['error' => 'auto_check_frequency must be off, weekly or monthly'], 422);
+        foreach (\BBS\Services\MaintenanceSchedule::FREQUENCIES as $task => $frequencies) {
+            if (array_key_exists("auto_{$task}_frequency", $input)
+                && !in_array($input["auto_{$task}_frequency"], $frequencies, true)) {
+                $this->json(['error' => "auto_{$task}_frequency must be one of: " . implode(', ', $frequencies)], 422);
+            }
         }
 
         foreach ($fields as $key => $type) {

@@ -5,8 +5,9 @@ namespace BBS\Services;
 use BBS\Core\Database;
 
 /**
- * When the server's own repository maintenance runs: the weekly compact, and
- * the repository check that an admin can switch on (#591). The scheduler acts
+ * When the server's own repository maintenance runs: the weekly compact,
+ * which an admin can switch off (#272), and the repository check that an admin
+ * can switch on (#591). The scheduler acts
  * on this and the Schedules page draws it (#595), so both read it here.
  */
 class MaintenanceSchedule
@@ -17,7 +18,10 @@ class MaintenanceSchedule
     ];
 
     /** Monthly is the first chosen weekday of the month. */
-    public const CHECK_FREQUENCIES = ['off', 'weekly', 'monthly'];
+    public const FREQUENCIES = [
+        'compact' => ['off', 'weekly'],
+        'check'   => ['off', 'weekly', 'monthly'],
+    ];
 
     /**
      * The day (0=Sunday) and hour are read in the zone the setting was saved
@@ -36,9 +40,9 @@ class MaintenanceSchedule
         );
         $set = array_filter(array_column($rows, 'value', 'key'), fn($v) => $v !== null && $v !== '');
 
-        $frequency = $default['frequency'];
-        if ($task === 'check' && in_array($set['auto_check_frequency'] ?? '', self::CHECK_FREQUENCIES, true)) {
-            $frequency = $set['auto_check_frequency'];
+        $frequency = $set["auto_{$task}_frequency"] ?? '';
+        if (!in_array($frequency, self::FREQUENCIES[$task], true)) {
+            $frequency = $default['frequency'];
         }
 
         try {

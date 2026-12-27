@@ -516,6 +516,17 @@ CHXML
     done
     if ! curl -sf http://localhost:8123/ping >/dev/null 2>&1; then
         echo "!! ClickHouse did not respond on port 8123 after 30s — catalog features will be disabled"
+        # ClickHouse reads the host's temperature sensors and gives up when it
+        # may not. On LXC they belong to a user that does not exist here (#609).
+        for SENSOR in /sys/class/hwmon/hwmon*/name; do
+            if [ -e "$SENSOR" ] && ! sudo -u clickhouse cat "$SENSOR" >/dev/null 2>&1; then
+                echo "!! ClickHouse is not allowed to read $SENSOR. Hide the sensors from the container:"
+                echo "!! add this to the bbs service in docker-compose.yml, then recreate the container:"
+                echo "!!     tmpfs:"
+                echo "!!       - /sys/class/hwmon"
+                break
+            fi
+        done
     fi
     if curl -sf http://localhost:8123/ping >/dev/null 2>&1; then
         echo "  ClickHouse started"

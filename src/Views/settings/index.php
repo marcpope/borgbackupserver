@@ -19,6 +19,7 @@ if ($activeTab === 'updates') { $updatesSection = $updatesSection ?? ($_GET['sec
 
 <?php
 $dayNames = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+$compactFreq = $settings['auto_compact_frequency'] ?? 'weekly';
 $compactDay  = (int) ($settings['auto_compact_day'] ?? 6);
 $compactHour = (int) ($settings['auto_compact_hour'] ?? 2);
 // The zone the compact day/hour are read in. Installs from before 2.99.4
@@ -186,7 +187,7 @@ $checkTz     = ($settings['auto_check_timezone'] ?? '') ?: $viewerTz;
     <div class="settings-row">
         <div>
             <div class="settings-row-label">Weekly Compact Schedule</div>
-            <p class="settings-row-help">When repositories are auto-compacted to reclaim freed space. Runs at or after this time on the chosen day, so storage that isn't powered on around the clock still gets compacted.</p>
+            <p class="settings-row-help">When repositories are auto-compacted to reclaim freed space. Runs at or after this time on the chosen day, so storage that isn't powered on around the clock still gets compacted. Switch it off if you run compact yourself, for example through the API.</p>
             <p class="settings-row-help" id="compactTzNote">
                 <?php if ($compactTz !== ''): ?>
                 Time is in <strong><?= htmlspecialchars($compactTz) ?></strong><?= $compactTz !== $viewerTz ? '; changing it stores the time in your zone, ' . htmlspecialchars($viewerTz) : '' ?>.
@@ -197,12 +198,17 @@ $checkTz     = ($settings['auto_check_timezone'] ?? '') ?: $viewerTz;
         </div>
         <div class="settings-row-control">
             <input type="hidden" name="auto_compact_timezone" id="autoCompactTimezone" value="<?= htmlspecialchars($compactTz !== '' ? $compactTz : $viewerTz) ?>">
-            <select class="form-select" name="auto_compact_day" style="max-width:150px;" onchange="document.getElementById('autoCompactTimezone').value=<?= json_encode($viewerTz) ?>">
+            <select class="form-select" name="auto_compact_frequency" style="max-width:120px;">
+                <?php foreach (['off' => 'Off', 'weekly' => 'Weekly'] as $freq => $freqLabel): ?>
+                <option value="<?= $freq ?>" <?= $compactFreq === $freq ? 'selected' : '' ?>><?= $freqLabel ?></option>
+                <?php endforeach; ?>
+            </select>
+            <select class="form-select" name="auto_compact_day" style="max-width:150px;" onchange="document.getElementById('autoCompactTimezone').value=<?= htmlspecialchars(json_encode($viewerTz)) ?>">
                 <?php foreach ($dayNames as $i => $dn): ?>
                 <option value="<?= $i ?>" <?= $compactDay === $i ? 'selected' : '' ?>><?= $dn ?></option>
                 <?php endforeach; ?>
             </select>
-            <select class="form-select" name="auto_compact_hour" style="max-width:120px;" onchange="document.getElementById('autoCompactTimezone').value=<?= json_encode($viewerTz) ?>">
+            <select class="form-select" name="auto_compact_hour" style="max-width:120px;" onchange="document.getElementById('autoCompactTimezone').value=<?= htmlspecialchars(json_encode($viewerTz)) ?>">
                 <?php for ($h = 0; $h < 24; $h++): ?>
                 <option value="<?= $h ?>" <?= $compactHour === $h ? 'selected' : '' ?>><?= sprintf('%02d:00', $h) ?></option>
                 <?php endfor; ?>
@@ -2767,7 +2773,7 @@ if ($metricsProxies === []) {
                         <td class="small text-muted"><?= \BBS\Core\TimeHelper::format($token['created_at'], 'M j, Y') ?></td>
                         <td class="small text-muted"><?= $token['last_used_at'] ? \BBS\Core\TimeHelper::format($token['last_used_at'], 'M j, Y g:i A') : '<span class="text-muted">never</span>' ?></td>
                         <td>
-                            <form method="POST" action="/settings/api/tokens/<?= $token['id'] ?>/revoke" class="d-inline" data-confirm="Revoke API token &quot;<?= htmlspecialchars($token['name']) ?>&quot;? Any automation using this token will stop working." data-confirm-danger>
+                            <form method="POST" action="/settings/api/tokens/<?= $token['id'] ?>/revoke" class="d-inline" data-confirm="Revoke API token &quot;<?= htmlspecialchars($token['name']) ?>&quot;? Any automation using this token will stop working." data-confirm-danger="Revoke">
                                 <input type="hidden" name="csrf_token" value="<?= $this->csrfToken() ?>">
                                 <button class="btn btn-sm btn-outline-danger"><i class="bi bi-x-circle me-1"></i>Revoke</button>
                             </form>

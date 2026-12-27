@@ -85,7 +85,7 @@
                     </a>
                     <?php if ($user['totp_enabled']): ?>
                     <form method="POST" action="/users/<?= $user['id'] ?>/reset-2fa" class="d-inline"
-                          data-confirm="Reset 2FA for <?= htmlspecialchars($user['username']) ?>? They will need to set up 2FA again." data-confirm-danger>
+                          data-confirm="Reset 2FA for <?= htmlspecialchars($user['username']) ?>? They will need to set up 2FA again." data-confirm-danger="Reset 2FA">
                         <input type="hidden" name="csrf_token" value="<?= $this->csrfToken() ?>">
                         <button type="submit" class="btn btn-sm btn-outline-warning" title="Reset 2FA">
                             <i class="bi bi-shield-x"></i>

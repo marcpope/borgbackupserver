@@ -514,7 +514,7 @@
         e.preventDefault();
         e.stopImmediatePropagation();
         var opts = {};
-        if (form.hasAttribute('data-confirm-danger')) opts = {danger:true, btnClass:'danger', okText:'Delete'};
+        if (form.hasAttribute('data-confirm-danger')) opts = {danger:true, btnClass:'danger', okText:form.getAttribute('data-confirm-danger') || 'Delete'};
         confirmAction(msg, function() {
             form.removeAttribute('data-confirm');
             form.requestSubmit ? form.requestSubmit() : form.submit();
@@ -527,7 +527,7 @@
         e.preventDefault();
         e.stopImmediatePropagation();
         var opts = {};
-        if (btn.hasAttribute('data-confirm-danger')) opts = {danger:true, btnClass:'danger', okText:'Delete'};
+        if (btn.hasAttribute('data-confirm-danger')) opts = {danger:true, btnClass:'danger', okText:btn.getAttribute('data-confirm-danger') || 'Delete'};
         var form = btn.closest('form');
         if (form) {
             confirmAction(msg, function() {

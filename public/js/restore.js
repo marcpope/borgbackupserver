@@ -568,7 +568,7 @@
 
     // Show "Preparing download" on the button until the server sends the first
     // bytes, which carry the form's token back as a cookie.
-    function showPreparing(btn, formId) {
+    function showPreparing(btn, formId, onStarted) {
         const token = Date.now().toString(36);
         document.querySelector('#' + formId + ' [name=download_token]').value = token;
         const label = btn.innerHTML;
@@ -579,6 +579,7 @@
                 clearInterval(timer);
                 btn.innerHTML = label;
                 btn.style.pointerEvents = '';
+                if (onStarted) onStarted();
                 return;
             }
             const secs = Math.floor((Date.now() - started) / 1000);
@@ -589,66 +590,56 @@
         tick();
     }
 
-    // Form submission helpers
-    function fillFormAndSubmit(formId, archiveFieldId, filesContainerId, destFieldId) {
-        const container = document.getElementById(filesContainerId);
-        container.innerHTML = '';
-
-        if (currentMode === 'search-all' && selectedVersions.size > 0) {
-            // Cross-archive: group by archive_id and submit multiple forms
-            const byArchive = new Map();
-            selectedVersions.forEach((aid, path) => {
-                if (!byArchive.has(aid)) byArchive.set(aid, []);
-                byArchive.get(aid).push(path);
-            });
-
-            let first = true;
-            byArchive.forEach((paths, aid) => {
-                if (first) {
-                    document.getElementById(archiveFieldId).value = aid;
-                    if (destFieldId) {
-                        document.getElementById(destFieldId).value = document.getElementById('restore-destination').value;
-                    }
-                    paths.forEach(p => {
-                        const input = document.createElement('input');
-                        input.type = 'hidden'; input.name = 'files[]'; input.value = p;
-                        container.appendChild(input);
-                    });
-                    document.getElementById(formId).submit();
-                    first = false;
-                } else {
-                    // Additional archives: create and submit temp forms
-                    const form = document.createElement('form');
-                    form.method = 'POST';
-                    form.action = document.getElementById(formId).action;
-                    form.style.display = 'none';
-                    form.innerHTML = '<input type="hidden" name="csrf_token" value="' + document.querySelector('[name=csrf_token]').value + '">' +
-                        '<input type="hidden" name="archive_id" value="' + aid + '">';
-                    if (destFieldId) {
-                        form.innerHTML += '<input type="hidden" name="destination" value="' + esc(document.getElementById('restore-destination').value) + '">';
-                    } else {
-                        form.innerHTML += '<input type="hidden" name="download_token" value="' + document.querySelector('#' + formId + ' [name=download_token]').value + '">';
-                    }
-                    paths.forEach(p => {
-                        form.innerHTML += '<input type="hidden" name="files[]" value="' + esc(p) + '">';
-                    });
-                    document.body.appendChild(form);
-                    form.submit();
-                }
-            });
-        } else {
-            // Single archive mode
-            document.getElementById(archiveFieldId).value = archiveSelect.value;
-            if (destFieldId) {
-                document.getElementById(destFieldId).value = document.getElementById('restore-destination').value;
-            }
-            selectedPaths.forEach(path => {
-                const input = document.createElement('input');
-                input.type = 'hidden'; input.name = 'files[]'; input.value = path;
-                container.appendChild(input);
-            });
-            document.getElementById(formId).submit();
+    // The selection as [archive id, paths] pairs, one per archive
+    function selectionByArchive() {
+        if (currentMode !== 'search-all' || selectedVersions.size === 0) {
+            return [[archiveSelect.value, Array.from(selectedPaths)]];
         }
+        const byArchive = new Map();
+        selectedVersions.forEach((aid, path) => {
+            if (!byArchive.has(aid)) byArchive.set(aid, []);
+            byArchive.get(aid).push(path);
+        });
+        return Array.from(byArchive);
+    }
+
+    // Form submission helpers. Each archive is its own request, sent in turn:
+    // forms submitted together cancel each other and only the last arrives.
+    function fillForm(prefix, aid, paths) {
+        const container = document.getElementById(prefix + '-files-container');
+        container.innerHTML = '';
+        document.getElementById(prefix + '-archive-id').value = aid;
+        paths.forEach(path => {
+            const input = document.createElement('input');
+            input.type = 'hidden'; input.name = 'files[]'; input.value = path;
+            container.appendChild(input);
+        });
+        return document.getElementById(prefix + '-form');
+    }
+
+    async function submitRestores(archives) {
+        document.getElementById('restore-dest-field').value = document.getElementById('restore-destination').value;
+        restoreBtn.disabled = true;
+        for (const [aid, paths] of archives.slice(0, -1)) {
+            const form = fillForm('restore', aid, paths);
+            // A queued restore redirects to the queue, a refused one does not
+            const queued = await fetch(form.action, { method: 'POST', body: new URLSearchParams(new FormData(form)) })
+                .then(r => new URL(r.url).pathname.startsWith('/queue/'), () => false);
+            if (!queued) {
+                restoreBtn.disabled = false;
+                showToast('One of the restores was refused. The queue lists the ones that were accepted.', 'danger');
+                return;
+            }
+        }
+        fillForm('restore', ...archives[archives.length - 1]).submit();
+    }
+
+    function submitDownloads(archives) {
+        const form = fillForm('download', ...archives[0]);
+        showPreparing(downloadBtn, 'download-form', () => {
+            if (archives.length > 1) submitDownloads(archives.slice(1));
+        });
+        form.submit();
     }
 
     restoreBtn.addEventListener('click', function() {
@@ -678,19 +669,21 @@
             ? 'Restore the entire archive to the client?\n\nThis may overwrite existing files.'
             : 'Restore ' + count + ' path(s) to the client?\n\nThis may overwrite existing files.';
         confirmAction(msg, function() {
-            fillFormAndSubmit('restore-form', 'restore-archive-id', 'restore-files-container', 'restore-dest-field');
+            submitRestores(selectionByArchive());
         }, { danger: true });
     });
 
     downloadBtn.addEventListener('click', function() {
         const count = (currentMode === 'search-all' && selectedVersions.size > 0) ? selectedVersions.size : selectedPaths.size;
         if (count === 0 && !entireArchiveSelected) return;
+        const archives = selectionByArchive();
         const msg = entireArchiveSelected
             ? 'Download the entire archive as a .tar.gz?'
-            : 'Download ' + count + ' path(s) as a .tar.gz archive?';
+            : archives.length > 1
+                ? 'Download ' + count + ' path(s) as ' + archives.length + ' .tar.gz archives, one per recovery point?'
+                : 'Download ' + count + ' path(s) as a .tar.gz archive?';
         confirmAction(msg, function() {
-            showPreparing(downloadBtn, 'download-form');
-            fillFormAndSubmit('download-form', 'download-archive-id', 'download-files-container', null);
+            submitDownloads(archives);
         });
     });
 

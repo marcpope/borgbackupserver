@@ -1193,7 +1193,7 @@ $sizeDisplay = $totalSize > 0 ? \BBS\Services\ServerStats::formatBytes((int) $to
                             </form>
                         </li>
                         <li>
-                            <form method="POST" action="/repositories/<?= $repo['id'] ?>/maintenance" data-confirm="Run REPAIR on repository &quot;<?= htmlspecialchars($repo['name']) ?>&quot;?&#10;&#10;This attempts to fix repository errors but may delete damaged data. Only use if Check reports errors." data-confirm-danger>
+                            <form method="POST" action="/repositories/<?= $repo['id'] ?>/maintenance" data-confirm="Run REPAIR on repository &quot;<?= htmlspecialchars($repo['name']) ?>&quot;?&#10;&#10;This attempts to fix repository errors but may delete damaged data. Only use if Check reports errors." data-confirm-danger="Repair">
                                 <input type="hidden" name="csrf_token" value="<?= $this->csrfToken() ?>">
                                 <input type="hidden" name="action" value="repair">
                                 <button type="submit" class="dropdown-item"><i class="bi bi-bandaid me-2 text-warning"></i>Repair</button>
@@ -1201,7 +1201,7 @@ $sizeDisplay = $totalSize > 0 ? \BBS\Services\ServerStats::formatBytes((int) $to
                         </li>
                         <?php endif; ?>
                         <li>
-                            <form method="POST" action="/repositories/<?= $repo['id'] ?>/maintenance" data-confirm="BREAK LOCK on repository &quot;<?= htmlspecialchars($repo['name']) ?>&quot;?&#10;&#10;This forcibly removes stale locks. Only use if you're CERTAIN no backup operations are running." data-confirm-danger>
+                            <form method="POST" action="/repositories/<?= $repo['id'] ?>/maintenance" data-confirm="BREAK LOCK on repository &quot;<?= htmlspecialchars($repo['name']) ?>&quot;?&#10;&#10;This forcibly removes stale locks. Only use if you're CERTAIN no backup operations are running." data-confirm-danger="Break Lock">
                                 <input type="hidden" name="csrf_token" value="<?= $this->csrfToken() ?>">
                                 <input type="hidden" name="action" value="break_lock">
                                 <button type="submit" class="dropdown-item"><i class="bi bi-unlock me-2 text-danger"></i>Break Lock</button>

@@ -124,12 +124,12 @@ $isRemoteRepo = ($repo['storage_type'] ?? 'local') === 'remote_ssh';
     <?php if ($this->isAdmin()): ?>
     <div class="d-flex flex-wrap gap-2 mt-3">
         <?php if ($canUndoDeletes): ?>
-        <form method="POST" action="/repositories/<?= $repo['id'] ?>/undo-deletes" data-confirm="Take this repository back to before the client's deletes?&#10;&#10;Backups made after that point are lost. The repository stays locked." data-confirm-danger>
+        <form method="POST" action="/repositories/<?= $repo['id'] ?>/undo-deletes" data-confirm="Take this repository back to before the client's deletes?&#10;&#10;Backups made after that point are lost. The repository stays locked." data-confirm-danger="Undo Deletes">
             <input type="hidden" name="csrf_token" value="<?= $this->csrfToken() ?>">
             <button type="submit" class="btn btn-sm btn-danger"><i class="bi bi-arrow-counterclockwise me-1"></i>Undo deletes</button>
         </form>
         <?php endif; ?>
-        <form method="POST" action="/repositories/<?= $repo['id'] ?>/unlock" data-confirm="Unlock this repository?&#10;&#10;<?= $canUndoDeletes ? "The client's deletes have not been undone. After unlocking, the next prune or compact makes them permanent." : 'Backups and scheduled jobs start again.' ?>"<?= $canUndoDeletes ? ' data-confirm-danger' : '' ?>>
+        <form method="POST" action="/repositories/<?= $repo['id'] ?>/unlock" data-confirm="Unlock this repository?&#10;&#10;<?= $canUndoDeletes ? "The client's deletes have not been undone. After unlocking, the next prune or compact makes them permanent." : 'Backups and scheduled jobs start again.' ?>"<?= $canUndoDeletes ? ' data-confirm-danger="Unlock"' : '' ?>>
             <input type="hidden" name="csrf_token" value="<?= $this->csrfToken() ?>">
             <button type="submit" class="btn btn-sm btn-outline-danger"><i class="bi bi-unlock me-1"></i>Unlock</button>
         </form>
@@ -536,7 +536,7 @@ $isRemoteRepo = ($repo['storage_type'] ?? 'local') === 'remote_ssh';
                         <div class="flex-grow-1">
                             <h6 class="mb-1">Repair Repository</h6>
                             <p class="text-muted small mb-2">Attempt to fix repository errors. <strong class="text-danger">Warning:</strong> May delete damaged data to restore consistency. Only use if Check reports errors.</p>
-                            <form method="POST" action="/repositories/<?= $repo['id'] ?>/maintenance" class="d-inline" data-confirm="Run REPAIR on this repository?&#10;&#10;This may delete damaged data to restore consistency. Only proceed if Check reported errors." data-confirm-danger>
+                            <form method="POST" action="/repositories/<?= $repo['id'] ?>/maintenance" class="d-inline" data-confirm="Run REPAIR on this repository?&#10;&#10;This may delete damaged data to restore consistency. Only proceed if Check reported errors." data-confirm-danger="Repair">
                                 <input type="hidden" name="csrf_token" value="<?= $this->csrfToken() ?>">
                                 <input type="hidden" name="action" value="repair">
                                 <button type="submit" class="btn btn-sm btn-outline-warning">
@@ -555,7 +555,7 @@ $isRemoteRepo = ($repo['storage_type'] ?? 'local') === 'remote_ssh';
                         <div class="flex-grow-1">
                             <h6 class="mb-1">Break Lock</h6>
                             <p class="text-muted small mb-2">Forcibly remove stale locks from interrupted operations. <strong class="text-danger">Warning:</strong> Only use if you're certain no backup operations are currently running.</p>
-                            <form method="POST" action="/repositories/<?= $repo['id'] ?>/maintenance" class="d-inline" data-confirm="BREAK LOCK on this repository?&#10;&#10;Only proceed if you're CERTAIN no backup operations are running." data-confirm-danger>
+                            <form method="POST" action="/repositories/<?= $repo['id'] ?>/maintenance" class="d-inline" data-confirm="BREAK LOCK on this repository?&#10;&#10;Only proceed if you're CERTAIN no backup operations are running." data-confirm-danger="Break Lock">
                                 <input type="hidden" name="csrf_token" value="<?= $this->csrfToken() ?>">
                                 <input type="hidden" name="action" value="break_lock">
                                 <button type="submit" class="btn btn-sm btn-outline-danger">
@@ -574,7 +574,7 @@ $isRemoteRepo = ($repo['storage_type'] ?? 'local') === 'remote_ssh';
                         <div class="flex-grow-1">
                             <h6 class="mb-1">Lock Repository</h6>
                             <p class="text-muted small mb-2">Stop everything on this repository: its jobs are cancelled, its schedules pause<?= $isRemoteRepo ? '' : ', and the client can no longer reach it' ?>. BBS does this by itself when a client deletes backup data.</p>
-                            <form method="POST" action="/repositories/<?= $repo['id'] ?>/lock" class="d-inline" data-confirm="Lock this repository?&#10;&#10;Running jobs on it are cancelled, and no backup, restore or maintenance runs until an admin unlocks it." data-confirm-danger>
+                            <form method="POST" action="/repositories/<?= $repo['id'] ?>/lock" class="d-inline" data-confirm="Lock this repository?&#10;&#10;Running jobs on it are cancelled, and no backup, restore or maintenance runs until an admin unlocks it." data-confirm-danger="Lock">
                                 <input type="hidden" name="csrf_token" value="<?= $this->csrfToken() ?>">
                                 <button type="submit" class="btn btn-sm btn-outline-danger">
                                     <i class="bi bi-lock-fill me-1"></i>Lock
