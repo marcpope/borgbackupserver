@@ -75,7 +75,7 @@ class S3SyncService
                 // prefix goes under the platform's rather than replacing it.
                 'path_prefix' => \BBS\Core\Config::isHosted()
                     ? trim(trim((string) ($settings['path_prefix'] ?? ''), '/') . '/' . trim((string) ($config['path_prefix'] ?? ''), '/'), '/')
-                    : ($config['path_prefix'] ?? $settings['path_prefix'] ?? ''),
+                    : trim((string) ($config['path_prefix'] ?? $settings['path_prefix'] ?? ''), '/'),
                 'bandwidth_limit' => $config['bandwidth_limit'] ?? $settings['bandwidth_limit'] ?? '',
                 'storage_class' => $settings['storage_class'] ?? '',
                 'sse_mode' => $settings['sse_mode'] ?? '',
