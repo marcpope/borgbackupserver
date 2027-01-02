@@ -297,10 +297,10 @@ $isRemoteRepo = ($repo['storage_type'] ?? 'local') === 'remote_ssh';
                 // Dedup ratio
                 $dedupRatio = '--';
                 $dedupSaved = '';
-                if ($totalOriginal > 0 && $totalDedup > 0) {
-                    $ratio = $totalOriginal / $totalDedup;
+                if ($totalOriginal > 0 && $totalSize > 0) {
+                    $ratio = $totalOriginal / $totalSize;
                     $dedupRatio = number_format($ratio, 1) . 'x';
-                    $saved = $totalOriginal - $totalDedup;
+                    $saved = $totalOriginal - $totalSize;
                     if ($saved > 0) {
                         $fmtBytes = function(int $b) {
                             return \BBS\Services\ServerStats::formatBytes($b);

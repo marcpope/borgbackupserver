@@ -1308,11 +1308,8 @@ class RepositoryController extends Controller
         $oldestArchive = $this->db->fetchOne("SELECT MIN(created_at) as oldest FROM archives WHERE repository_id = ?", [$id]);
         $newestArchive = $this->db->fetchOne("SELECT MAX(created_at) as newest FROM archives WHERE repository_id = ?", [$id]);
 
-        // Dedup stats from archives
-        $dedupStats = $this->db->fetchOne(
-            "SELECT SUM(original_size) as total_original, SUM(deduplicated_size) as total_dedup FROM archives WHERE repository_id = ?",
-            [$id]
-        );
+        // Archive originals add up, but per-archive deduplicated sizes omit shared chunks.
+        $totalOriginal = array_sum(array_column($archives, 'original_size'));
 
         // Get agent's borg_version for display (repo columns may not be populated yet)
         $agentInfo = $this->db->fetchOne("SELECT borg_version FROM agents WHERE id = ?", [$agentId]);
@@ -1347,8 +1344,7 @@ class RepositoryController extends Controller
             'archiveCount' => $archiveCount,
             'oldestArchive' => $oldestArchive['oldest'] ?? null,
             'newestArchive' => $newestArchive['newest'] ?? null,
-            'totalOriginal' => (int) ($dedupStats['total_original'] ?? 0),
-            'totalDedup' => (int) ($dedupStats['total_dedup'] ?? 0),
+            'totalOriginal' => (int) $totalOriginal,
             'agentBorgVersion' => $agentInfo['borg_version'] ?? null,
         ]);
     }
